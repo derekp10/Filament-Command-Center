@@ -463,6 +463,41 @@ def test_a_discard_shields_the_press_behind_it_too(tmp_path):
     assert res["gone"] is True and res["shields"] == 1, res
 
 
+DISCARD_REST_JS = r"""
+const __base5 = window.__respond;
+window.__respond = (url, method, body) => {
+    if (!url.startsWith('/api/cancel_deduct/dismiss')) return __base5(url, method, body);
+    D.pending = D.pending.filter((r) => r.job_id !== 'a').concat(D.rest ? [D.rest] : []);
+    return { body: D.dismiss };
+};
+const btn = cardOf('a').querySelector('.fcc-cr-discard');
+btn.click();
+await settle(750);
+btn.click();
+await settle(120);
+return { toasts: __rec.toasts, gone: !cardOf('a'), fresh: !!cardOf('a#shortfall') };
+"""
+
+
+@pytest.mark.parametrize("rest", [True, False])
+def test_a_discard_says_what_an_earlier_apply_did(tmp_path, rest):
+    """A card that waited for one of its spools had charged the others, and the page said "no deduct"; what they
+    couldn't take gets a card of its own, shown in the same panel."""
+    card = _base("a", "partial", total_grams=3.6, spools=[_row(300, 3.6, toolhead="HEAD-2", position=1)],
+                 heads_at_end=[{"toolhead": "HEAD-2", "position": 1, "sid": 300, "sids": [300]}])
+    new = _base("a#shortfall", "shortfall", rev=0, total_grams=25.08, unresolved_usage={"0": 25.08},
+                shortfall_causes={"0": {"why": "ran_out", "sid": 200, "toolhead": "HEAD-1", "archived": True}},
+                heads_at_end=[{"toolhead": "HEAD-1", "position": 0, "sid": 200, "archived": True}])
+    answer = {"status": "dismissed", "charged_before_g": 102.22,
+              **({"shortfall_card": "a#shortfall", "shortfall_card_g": 25.08} if rest else {})}
+    res = run(tmp_path, RESPOND_JS + DISCARD_REST_JS,
+              {"pending": [card], "spools": SPOOLS, "dismiss": answer, "rest": new if rest else None})
+    said = "Review discarded: nothing more was charged (102.22g were, by an earlier Apply)."
+    more = " 25.08g couldn't be charged to the spool picked then — they're on a new card: pick another spool, or Discard."
+    assert [(t["type"], t["msg"]) for t in res["toasts"]] == [("warning", said + more) if rest else ("info", said)], res
+    assert res["gone"] is True and res["fresh"] is rest, res
+
+
 HELD_JS = r"""
 const c = cardOf('h');
 c.querySelector('.fcc-cr-confirm').click();
@@ -772,6 +807,86 @@ def test_a_retry_row_is_drawn_from_its_own_grams_never_as_a_hold(tmp_path):
                 heads_at_end=[{"toolhead": "HEAD-1", "position": 0, "sid": 200, "sids": [200]}])
     res = run(tmp_path, RESPOND_JS + RETRY_JS, {"pending": [rec], "spools": SPOOLS})
     assert res == {"box": "5", "weighed": None, "note": False}, res
+
+
+TYPED_JS = r"""
+return Object.fromEntries(D.pending.map((r) => {
+  const c = cardOf(r.job_id);
+  const text = (sel) => { const e = c.querySelector(sel); return e ? e.textContent.replace(/\s+/g, ' ').trim() : null; };
+  return [r.job_id, { box: (c.querySelector('.fcc-cr-grams') || c.querySelector('.fcc-cr-pgrams')).value,
+                      after: text('.fcc-cr-preview'),
+                      note: text('.fcc-cr-weighed'), banner: text('.fcc-cr-short-banner'),
+                      card: c.textContent.replace(/\s+/g, ' ') }];
+}));
+"""
+
+
+def test_a_box_that_keeps_what_was_typed_is_never_said_to_hold_fccs_figure(tmp_path):
+    """FCC couldn't read the spool at an Apply, so its box keeps the 20 g typed (`typed_g`). The line said "0 g filled in"
+    over them, and on a write that may have landed the card spoke of 20 g to retry, where FCC had sent 75.32 g. What the
+    server's words say FCC filled in, the line puts right."""
+    known, unsure = {"words": WORDS_KNOWN, "known_order": True}, {"words": WORDS_UNSURE, "known_order": False}
+    part = "#200 was weighed on the Quick-Weigh at 13:40, so only the 46.40 g it printed after that is filled in"
+    heads = {
+        "known": (known, "Weighed after this print ended"),
+        "seen": (dict(known, seen=True), "Weighed after FCC last saw this print"),
+        "left": (dict(known, left=True), "Weighed after it came off its toolhead"),
+        "back": (dict(known, back=True, words=part), "Weighed while off its head"),
+        "again": (dict(known, back=True, again=True, words=part), "Weighed during this print"),
+        "during": (dict(unsure, during=True), "Its weight changed since this print began: check its grams first"),
+        "unseen": (dict(unsure, unseen=True), "Weighed while FCC couldn’t see the print: check its grams first"),
+        "in part": (dict(unsure, unseen=True, seen_g=28.92, words="#200 was weighed on the Quick-Weigh at 13:40, after FCC last "
+                         "saw the print: the scale counted the 28.92 g FCC saw printed by then, and FCC can't tell whether it "
+                         "counted the other 46.40 g, which are filled in"),
+                    "Weighed while FCC couldn’t see the print: check its grams first"),
+        "unsure": (unsure, "Changed weight after this print ended: check its grams first"),
+    }
+
+    def typed(mark, sid=200, **extra):
+        return _row(sid, 75.32, weighed=mark, remaining_after=880.0, prefill=46.4 if "46.40 g" in mark["words"]
+                    else 0.0 if mark["known_order"] else 75.32, **extra)
+
+    pending = [_shortfall_with_rows(job, [typed(mark, typed_g=20.0)], 75.32) for job, (mark, _head) in heads.items()]
+    pending.append(_shortfall_with_rows(
+        "mixed", [typed(known, typed_g=20.0), typed(dict(unsure, during=True), sid=300)], 150.64))
+    pending += [_shortfall_with_rows(job, [_row(200, 75.32, typed_g=20.0, remaining_after=880.0, **extra)], 75.32) for
+                job, extra in (("retry", {"attempt_used_before": 100.0, "attempt_used_after": 175.32}),
+                               ("unread", {"unread": True}))]
+    # Left at 0 g on a card that something else kept, where FCC had filled in grams.
+    zero = {"a row's": _shortfall_with_rows("a row's", [dict(typed(unsure), prefill=0.0, typed_g=None)], 75.32),
+            "in part, at 0": _shortfall_with_rows("in part, at 0", [dict(typed(heads["in part"][0]), prefill=0.0)], 75.32),
+            "a line's": dict(_shortfall_with_rows("a line's", [], 75.32, {"0": 75.32}, {"0": dict(
+                unsure, why="weighed", sid=200, toolhead="HEAD-1")}), shortfall_prefill={"0": 0.0})}
+    own = {"0 g": _shortfall_with_rows("0 g", [typed(known)], 75.32), "all": _shortfall_with_rows("all", [typed(unsure)], 75.32)}
+    res = run(tmp_path, RESPOND_JS + TYPED_JS, {"pending": [*pending, *zero.values(), *own.values()], "spools": SPOOLS})
+    for job, box, words in (("0 g", "0", "Apply with the 0 g filled in to leave it uncharged"),        # FCC's own figures
+                            ("all", "75.32", "Apply: the grams filled in if the change came before the print")):
+        card = res.pop(job)
+        assert card["box"] == box and words in card["banner"], card
+    for job in zero:
+        card, part = res.pop(job), "the other 46.40 g, which are filled in"
+        assert card["box"] == "0" and "filled in" not in card["card"].replace(part, ""), card
+        assert "Check each line, then Apply: the grams in doubt if the " in card["banner"], card
+        assert card["note"].endswith(". Its box is at 0 g now. Charging them may count this print twice."), card
+    assert {(r["box"], r["after"]) for r in res.values()} == {("20", "→ 880g")}, res
+    for job, (mark, head) in heads.items():
+        assert res[job]["note"].startswith(f"⚠️ {head}{mark['words']}. You typed 20 g in its box instead. "), res[job]
+        assert "filled in" not in res[job]["card"].replace(mark["words"], ""), res[job]
+        assert "75.32g held" in res[job]["card"], res[job]
+    for job in ("known", "seen", "left"):
+        assert "Apply with 0 g to leave it uncharged" in res[job]["banner"], res[job]
+    # Not "all the grams": the scale may surely have a part of them.
+    for job, banner in (("unseen", "the grams in doubt if the weighing came before them, or 0 g"),
+                        ("in part", "the grams in doubt if the weighing came before them, or 0 g"),
+                        ("unsure", "the grams in doubt if the change came before the print, or 0 g"),
+                        ("mixed", "the grams in doubt where the change came before them, or 0 g")):
+        assert f"Check each line, then Apply: {banner}" in res[job]["banner"], res[job]
+    assert "Set the grams to what was printed after that, or to 0 g if the scale counted all of it, then Apply" in (
+        res["during"]["banner"]), res["during"]
+    assert res["retry"]["note"] is None and "75.32g to retry" in res["retry"]["card"], res["retry"]
+    assert "75.32g unconfirmed" in res["retry"]["card"], res["retry"]
+    assert "so its 75.32g weren't charged yet: Apply reads it again and charges the grams in its box." in (
+        res["unread"]["banner"]), res["unread"]
 
 
 PARTFAIL_JS = r"""

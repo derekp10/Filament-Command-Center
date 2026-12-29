@@ -141,6 +141,7 @@ def test_an_undone_scan_and_its_answer_leave_the_print_as_it_was(desk):
     p.at("13:09").tick("PRINTING", 0.42)
     p.figures = {}
     p.spool(42)["used_weight"] = 900.0            # a full enough spool: what it prints fits
+    print_monitor._PRINT_TRACKER[INDX]["start_used"]["4"]["used"] = 900.0
     desk.finish()
     assert (p.used(42), p.used(229), p.card, p.rest) == (984.28, 10.0, None, None)
 

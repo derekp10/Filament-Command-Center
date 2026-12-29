@@ -43,7 +43,7 @@ A slot whose own spool runs on a head OTHER than the one the slot feeds (re-poin
 
 ## After the move: a toolhead changed in the middle of a print
 
-**FCC asks right after the move what the change means for the print (Group 72; Derek, 2026-12-27).** The answer of a move that put another spool on a toolhead whose printer is mid-print carries `print_changes`, and `window.askPrintChange(answer)` (inv_core.js) asks: "#42 came off here", "FCC had it wrong: #57 was on it all along", or Not sure (Enter, Escape, closing the page). The answer goes to `POST /api/print_change`, onto the running print; what each does is in print-charges.md. While the printer prints, the printing question still comes first, before the move.
+**FCC asks right after the move what the change means for the print (Group 72; Derek, 2026-12-27).** The answer of a move that put another spool on a toolhead whose printer is mid-print carries `print_changes`, and `window.askPrintChange(answer)` (inv_core.js) asks: "#42 came off here", "FCC had it wrong: #57 was on it all along", or Not sure (Enter, Escape, closing the page). The answer goes to `POST /api/print_change`, onto the running print; what each does is in mid-print-changes.md. While the printer prints, the printing question still comes first, before the move.
 
 - `takeIntoBuffer` calls it, so every door that ends its move there asks. A door that doesn't calls `askPrintChange` itself (the Quick-Swap tap).
 - The move is made: no Cancel, no replay. A refused or lost answer is said, and the print's review asks.

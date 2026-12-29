@@ -28,6 +28,7 @@ FCC keeps track of Derek's 3D-printer filament: which spool is where, what each 
 | Print jobs, drawing a label, the printer's own commands | `label-printing.md` | `label_jobs.py`, `routes_label_jobs.py`, `label_render.py`, `label_raster.py`, `inv_label_print.js` |
 | The label helper on the PC | `label-helper.md` | `label_helper/`, `label_helper_files.py` |
 | What a print is charged, how a cancelled one is measured, a toolhead's Position; watching the printers | `print-charges.md` | `print_deduct.py`, `print_monitor.py`, `prusalink_api.py`, `bgcode_decode.py` |
+| A spool changed or weighed in the middle of a print, FCC's question about it, a print charged with no card | `mid-print-changes.md` | `print_monitor.py`, `print_deduct.py` |
 | The 🛑 print review card | `print-review-card.md` | `cancel_review.js`, `print_deduct.py` |
 | Any write to Spoolman | `spoolman-writes.md`, and the write's own section (below) | `spoolman_api.py` |
 | FCC's extra fields in Spoolman, attribute tags | `spoolman-fields.md` | `setup_fields.py`, `attr_migration.py`, `routes_config_attrs.py` |

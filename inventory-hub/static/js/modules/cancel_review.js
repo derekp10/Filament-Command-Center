@@ -80,19 +80,30 @@
         return `<div class="${cls}" style="flex-basis:100%;color:${color};font-size:var(--fcc-fs-small);line-height:1.4;">${icon || ''}${named(rec, text)}</div>`;
     }
 
+    // A weighed row's box (or a weighed line's: `{ prefill }`) no longer holds what FCC filled
+    // in: something typed, or the 0 g an Apply left it at where FCC had filled in grams.
+    function isTheirs(w, row) {
+        return row.typed_g != null || (!w.known_order && row.prefill === 0);
+    }
+
     // Group 64, Decision 1 (Derek, 2026-11-20): a spool that changed weight after its
     // print ended. FCC fills in 0 g when it weighed the spool after the end (the scale
     // counted the print already), else the print's grams; "both should be heavily
     // noted in the UI so its very clear" that charging may count the print twice.
     // The server writes the words (`words`: which spool, when, on which screen).
-    function weighedHtml(rec, w) {
+    // `row` (a card's row): its box can hold what the person typed (`typed_g`) in the place
+    // of FCC's own figure, as FCC couldn't read the spool at the last Apply, or 0 g (isTheirs).
+    // Said after the server's words; nothing else here speaks of grams filled in then.
+    function weighedHtml(rec, w, row) {
         if (!w || !w.words) return '';
+        const typed = row.typed_g != null, theirs = isTheirs(w, row);
+        const fills = (own) => (typed ? '' : `: ${own} filled in`);
         // Group 64 fix review 2 (CX4): a spool weighed while off its head between two
         // swaps (FX5's mark, `back`) has only its stretch after going back on filled
         // in, the part the scale didn't count: never "0 g", and charging it is right.
         const head = w.back
-            ? (w.again ? '⚠️ Weighed during this print: only what it printed after that is filled in' // Group 72: it never left
-                : '⚠️ Weighed while off its head: only its stretch after going back on is filled in')
+            ? (w.again ? `⚠️ Weighed during this print${fills('only what it printed after that is')}` // Group 72: it never left
+                : `⚠️ Weighed while off its head${fills('only its stretch after going back on is')}`)
             // Group 72: weighed while it was on the head, or its weight changed some other way.
             : w.during
             ? '⚠️ Its weight changed since this print began: check its grams first'
@@ -102,23 +113,25 @@
             // Group 65 fix review 3 (RX4): weighed after FCC last saw the print, every gram
             // on its row printed before that.
             : w.seen
-            ? '⚠️ Weighed after FCC last saw this print: 0 g filled in'
+            ? `⚠️ Weighed after FCC last saw this print${fills('0 g')}`
             : w.left                    // Group 72: the print went on without it
-            ? '⚠️ Weighed after it came off its toolhead: 0 g filled in'
+            ? `⚠️ Weighed after it came off its toolhead${fills('0 g')}`
             : w.known_order
-            ? '⚠️ Weighed after this print ended: 0 g filled in'
+            ? `⚠️ Weighed after this print ended${fills('0 g')}`
             : '⚠️ Changed weight after this print ended: check its grams first';
         const tail = w.back
-            ? "The grams filled in are the stretch the scale didn't count: type 0 only if it was weighed again after this print."
+            ? `${typed ? 'Type' : "The grams filled in are the stretch the scale didn't count: type"} 0 only if it was weighed again after this print.`
             : w.known_order
             ? 'Charging these grams would count the print twice: type them only if that weighing came before the print.'
             : w.during
             ? 'The scale may have counted some of these grams already: charge only what it printed after that.'
-            : 'Charging the grams filled in may count this print twice.';
+            : `Charging ${theirs ? 'them' : 'the grams filled in'} may count this print twice.`;
         return `<div class="fcc-cr-weighed" role="note"
                      style="flex-basis:100%;margin:4px 0;padding:7px 10px;border:2px solid #ff7a59;border-radius:5px;
                             background:#2a1410;color:#ffd6c9;font-size:var(--fcc-fs-small);line-height:1.45;">
-                    <b style="color:#ffb39e;">${esc(head)}</b><br>${named(rec, w.words)}. ${esc(tail)}</div>`;
+                    <b style="color:#ffb39e;">${esc(head)}</b><br>${named(rec, w.words)}.${
+            typed ? ` You typed <b>${fmtG(row.typed_g)} g</b> in its box instead.`
+                : theirs ? ' Its box is at <b>0 g</b> now.' : ''} ${esc(tail)}</div>`;
     }
 
     // ----- Scope B (hotfix 2026-11-11): a head's spools as a set -------------
@@ -896,7 +909,7 @@
         // write failed): drawn from its own grams, never as a hold, even on a record
         // that still carries the hold's mark.
         const weighed = s.weighed && s.weighed.words && s.attempt_used_before == null ? s.weighed : null;
-        const boxValue = weighed && s.prefill != null ? s.prefill : s.grams;
+        const boxValue = s.typed_g != null ? s.typed_g : (weighed && s.prefill != null ? s.prefill : s.grams);
         // Group 64 full review (WD6): a weighed row's box holds what FCC filled in (0 g
         // when the scale counted the print), so its preview is drawn from that, never
         // from the charge's `remaining_after`, which showed the spool losing the print.
@@ -931,7 +944,7 @@
                             padding-left:24px;color:#9aa;font-size:0.88rem;">
                     charge to: ${pickSelectHtml(rec, s.sid, s.sid, `this spool: ${spoolText(rec, s.sid, s)}`)}
                 </div>
-                ${weighedHtml(rec, weighed)}
+                ${weighedHtml(rec, weighed, s)}
                 ${noteHtml(rec, 'fcc-cr-row-note', '#7ec8ff', ((rec && rec.row_notes) || {})[String(s.sid)], 'ℹ️ ')}
             </div>`;
     }
@@ -1035,11 +1048,13 @@
     }
     function shortfallReason(c, pos) {
         const head = c.toolhead || `T${pos}`;
-        if (c.why === 'ran_out') {
+        if (c.why === 'ran_out' || c.why === 'too_little') {
             // Round 2 (R3): every spool of the head whose record hit 0 g (a head
             // split at its swaps can have several).
             const who = Array.isArray(c.sids) && c.sids.length > 1
                 ? `the records of ${spoolListWords(c.sids)}` : `#${c.sid}'s record`;
+            // One picked on a card, with less left than it was charged, that has filament again (or still).
+            if (c.why === 'too_little') return `${who} had too little left on ${head}`;
             return `${who} hit 0 g on ${head}${c.archived ? ' (archived)' : ''}`;
         }
         if (c.why === 'no_spool') return `no spool was loaded on ${head}`;
@@ -1071,7 +1086,7 @@
             const c = causes[pos] || {};
             const head = c.toolhead || (atEnd.find((h) => String(h.position) === String(pos)) || {}).toolhead;
             const where = head ? `T${esc(pos)} · ${esc(head)}` : `T${esc(pos)}`;
-            const own = (c.sid != null && !c.archived) ? c.sid : null;
+            const own = (c.sid != null && !c.archived && c.why !== 'too_little') ? c.sid : null;
             const ownLabel = own != null ? `${spoolText(rec, own)} — on ${head || 'T' + pos} ${words.end}` : '';
             const line = `pos:${pos}`;
             // Decision 1: a spool weighed (or changed) after the print ended: its
@@ -1081,7 +1096,8 @@
             const boxValue = weighed && fill[pos] != null ? fill[pos] : un[pos];
             const why = weighed
                 // Group 65 fix review 3 (RX2): a weighing while FCC couldn't see the print.
-                ? weighedHtml(rec, { words: c.words, known_order: !!c.known_order, unseen: !!c.unseen, seen: !!c.seen })
+                ? weighedHtml(rec, { words: c.words, known_order: !!c.known_order, unseen: !!c.unseen, seen: !!c.seen,
+                    during: !!c.during }, { prefill: fill[pos] })
                 : `<div class="fcc-cr-why" style="color:#e6c074;font-size:0.9rem;margin-bottom:4px;">${named(rec, shortfallReason(c, pos))}</div>`;
             return `
                 <div class="fcc-cr-unline fcc-cr-shortline" data-pos="${esc(pos)}" data-line="${esc(line)}"${weighed ? ' data-weighed="1"' : ''}
@@ -1137,8 +1153,9 @@
         // Group 65 (fix review 3's known gap): the kinds of the held lines and rows, for the
         // title's and the banner's words: weighed after the print ('known'), a change FCC
         // can't place ('unsure'), weighed after FCC last saw the print with every gram on its
-        // line printed before that ('seen'), or weighed while FCC couldn't see it ('unseen').
-        const kindOf = (w) => (w.unseen ? 'unseen' : (w.seen ? 'seen' : (w.known_order ? 'known' : 'unsure')));
+        // line printed before that ('seen'), weighed while FCC couldn't see it ('unseen'), or
+        // weighed while it printed ('during').
+        const kindOf = (w) => (w.unseen ? 'unseen' : (w.seen ? 'seen' : (w.during ? 'during' : (w.known_order ? 'known' : 'unsure'))));
         const kinds = once(lines.map((p) => kindOf(causes[p])).concat(rows.map((s) => kindOf(s.weighed))));
         return {
             held, heldG, otherG: Math.max(0, total - heldG - retryG - unreadG), sids, kinds,
@@ -1146,10 +1163,17 @@
             retry, retryG, retryWho: spoolListWords(once(retry.map((s) => s.sid))),
             retryMany: once(retry.map((s) => s.sid)).length > 1,
             who: spoolListWords(sids), many: sids.length > 1,
+            // What to Apply with, where a box no longer holds what FCC filled in ("in doubt": the
+            // scale may surely have a part of its line's grams, as its words say).
+            ...((theirs) => ({ theirs, zero: theirs ? '0 g' : 'the 0 g filled in',
+                all: theirs ? 'the grams in doubt' : 'the grams filled in' }))(rows.some((s) => isTheirs(s.weighed, s))
+                || lines.some((p) => isTheirs(causes[p], { prefill: (rec.shortfall_prefill || {})[p] }))),
             known: lines.every((p) => !!causes[p].known_order) && rows.every((s) => !!s.weighed.known_order),
             onlyHeld: held.length > 0 && lines.length === Object.keys(un).length && rows.length === allRows.length,
         };
     }
+    // The kinds (shortfallHead's) that didn't come after the print, as far as FCC knows.
+    const DURING_KINDS = ['seen', 'unseen', 'during'];
     // What the card says its held spools did, after their names (`ended`: the banner's
     // "after this print ended"). Group 64's two kinds keep their words; a spool FCC weighed
     // while it couldn't see the print (Group 65, RX2 / RX4) is never said as weighed after
@@ -1159,7 +1183,8 @@
         const k = h.kinds || [];
         if (k.length === 1 && k[0] === 'seen') return `${was} after FCC last saw this print`;
         if (k.length === 1 && k[0] === 'unseen') return `${was} while FCC couldn’t see this print`;
-        if (k.includes('seen') || k.includes('unseen')) return 'changed weight during or after this print';
+        if (k.length === 1 && k[0] === 'during') return 'changed weight during this print';
+        if (k.some((kind) => DURING_KINDS.includes(kind))) return 'changed weight during or after this print';
         return `${h.known ? was : 'changed weight'} ${ended ? 'after this print ended' : 'after this print'}`;
     }
     // The banner of a card of held lines only, one of them weighed while FCC couldn't see
@@ -1172,25 +1197,31 @@
         if (k.length === 1 && k[0] === 'seen') {
             return `FCC held these grams instead of charging them: ${who} ${was} weighed on FCC after FCC last
                     saw this print, and the grams on ${h.many ? 'their lines' : 'its line'} were all printed
-                    before that, so the scale already counted them. <b>Apply</b> with the 0 g filled in to leave
+                    before that, so the scale already counted them. <b>Apply</b> with ${h.zero} to leave
                     ${it} uncharged, or type the grams if that weighing came before them. Or <b>Discard</b>.`;
         }
         if (k.length === 1 && k[0] === 'unseen') {
             return `FCC held these grams instead of charging them: ${who} ${was} weighed on FCC while FCC
                     couldn’t see this print, so FCC can’t tell whether the scale counted all of
-                    ${h.many ? 'their' : 'its'} grams. Check each line, then <b>Apply</b>: the grams filled in
+                    ${h.many ? 'their' : 'its'} grams. Check each line, then <b>Apply</b>: ${h.all}
                     if the weighing came before them, or 0 g if the scale already counted them. Or
                     <b>Discard</b>.`;
+        }
+        if (k.length === 1 && k[0] === 'during') {
+            return `FCC held these grams instead of charging them: ${who} changed weight while this print ran, and
+                    FCC can’t tell how much of it the scale counted. ${h.theirs ? 'Set the grams' : `The grams filled in are all
+                    that ${h.many ? 'each' : 'it'} printed: change ${it}`} to what was printed after that, or to 0 g if the
+                    scale counted all of it, then <b>Apply</b>. Or <b>Discard</b>.`;
         }
         if (h.known) {
             return `FCC held these grams instead of charging them: ${who} ${was} weighed on FCC after the grams
                     on ${h.many ? 'their lines' : 'its lines'} were printed, as each line says, so the scale
-                    already counted them. <b>Apply</b> with the 0 g filled in to leave ${it} uncharged, or type
+                    already counted them. <b>Apply</b> with ${h.zero} to leave ${it} uncharged, or type
                     the grams if a weighing came before them. Or <b>Discard</b>.`;
         }
         return `FCC held these grams instead of charging them: ${who} changed weight during or after this print,
                 and FCC can’t tell for every line whether the scale counted its grams. Check each line, then
-                <b>Apply</b>: the grams filled in where the change came before them, or 0 g where the scale
+                <b>Apply</b>: ${h.all} where the change came before them, or 0 g where the scale
                 already counted them. Or <b>Discard</b>.`;
     }
     function shortfallTitle(rec, h) {
@@ -1208,17 +1239,17 @@
     }
     function shortfallBanner(rec, h) {
         const it = h.many ? 'them' : 'it';
-        if (h.onlyHeld && (h.kinds || []).some((k) => k === 'seen' || k === 'unseen')) return unseenBanner(rec, h);
+        if (h.onlyHeld && (h.kinds || []).some((k) => DURING_KINDS.includes(k))) return unseenBanner(rec, h);
         if (h.onlyHeld && h.known) {
             return `FCC held these grams instead of charging them: ${named(rec, h.who)} ${h.many ? 'were' : 'was'} weighed
-                    on FCC after this print ended, so the scale already counted ${it}. <b>Apply</b> with the
-                    0 g filled in to leave ${it} uncharged, or type the grams if that weighing came before the
+                    on FCC after this print ended, so the scale already counted ${it}. <b>Apply</b> with
+                    ${h.zero} to leave ${it} uncharged, or type the grams if that weighing came before the
                     print. Or <b>Discard</b>.`;
         }
         if (h.onlyHeld) {
             return `FCC held these grams instead of charging them: ${named(rec, h.who)} changed weight after this
                     print ended, and FCC can't tell whether the scale counted this print. Check each line, then
-                    <b>Apply</b>: the grams filled in if the change came before the print, or 0 g if the scale
+                    <b>Apply</b>: ${h.all} if the change came before the print, or 0 g if the scale
                     already counted it. Or <b>Discard</b>.`;
         }
         const parts = [];
@@ -1236,7 +1267,8 @@
             // Group 72: never written to, so nothing to check first, only to read again.
             parts.push(`FCC couldn't read ${named(rec, h.unreadWho)} from Spoolman when it charged this print,
                     so ${h.unread.length > 1 ? 'their' : 'its'} <b>${fmtG(h.unreadG)}g</b> weren't charged yet:
-                    <b>Apply</b> reads ${h.unread.length > 1 ? 'them' : 'it'} again and charges them. Or
+                    <b>Apply</b> reads ${h.unread.length > 1 ? 'them' : 'it'} again and charges ${
+    !h.unread.some((s) => s.typed_g != null) ? 'them' : h.unread.length > 1 ? 'the grams in their boxes' : 'the grams in its box'}. Or
                     <b>Discard</b> if you've already weighed ${h.unread.length > 1 ? 'them' : 'it'}.`);
         }
         if (h.retry.length) {
@@ -1558,10 +1590,12 @@
 
     // Group 72: a print whose spool changes were answered as they were made opens a card only
     // where the answers and what FCC saw don't fit. The card says which first (`asks_because`,
-    // the Activity Log line's words).
+    // the Activity Log line's words). `asks_unanswered`: nobody was asked during that print, whose
+    // spool was weighed while it printed.
     function stillAsksHtml(rec) {
         return !rec.asks_because ? '' : `<div class="fcc-cr-still-asks" style="margin-bottom:8px;color:#fff0d0;">
-                        You answered at a change during this print, but FCC still asks: ${named(rec, rec.asks_because)}.</div>`;
+                        ${rec.asks_unanswered ? 'FCC asks because' : 'You answered at a change during this print, but FCC still asks:'} ${
+                        named(rec, rec.asks_because)}.</div>`;
     }
 
     // Unresolved reviews (2026-06-13): usage couldn't be finalized at print-end.
@@ -2950,8 +2984,9 @@
                         const g = left.filter((l) => kindOf(l) === kind);
                         if (!g.length) return '';
                         const grams = fmtG(g.reduce((a, l) => a + (Number(l.grams) || 0), 0));
-                        const who = spoolListWords(g.map((l) => l.sid));
-                        const many = g.length > 1;
+                        const sids = [...new Set(g.map((l) => String(l.sid)))];
+                        const who = spoolListWords(sids);
+                        const many = sids.length > 1;
                         if (kind === 'known') return `left ${grams}g uncharged on ${who}: ${many ? 'they were' : 'it was'} weighed after the print`;
                         if (kind === 'left') {      // Group 72: weighed after it came off, or at a stop
                             return `left ${grams}g uncharged on ${who}: the scale counted what `
@@ -2988,7 +3023,8 @@
                             parts.push(`${fmtG(kwG)}g on ${spoolListWords(kw.map((l) => l.sid))}, `
                                 + (kw.every((l) => l.known_order)
                                     ? 'weighed after the print, stay on the card: Apply again to leave them uncharged, or Discard.'
-                                    : 'whose weight changed after the print, stay on the card: check them, then Apply again or Discard.'));
+                                    : `whose weight changed ${kw.every((l) => l.during) ? 'during' : kw.some((l) => l.during)
+                                        ? 'during or after' : 'after'} the print, stay on the card: check them, then Apply again or Discard.`));
                         }
                         const msg = parts.join(' ');
                         toast(msg, 'warning', 7000);
@@ -3160,12 +3196,20 @@
                     });
                     const d = await r.json();
                     if (d.status === 'dismissed' || d.status === 'already_handled') {
-                        const words = d.status === 'dismissed' ? 'Review discarded (no deduct).' : 'Already handled elsewhere.';
-                        toast(words, 'info');
+                        // An earlier Apply of a card that waited had charged some of it, and what its
+                        // spools couldn't take gets a card of its own now, as from its last Apply.
+                        const before = Number(d.charged_before_g) || 0;
+                        const words = d.status !== 'dismissed' ? 'Already handled elsewhere.'
+                            : (before > 0 ? `Review discarded: nothing more was charged (${fmtG(before)}g were, by an earlier Apply).`
+                                : 'Review discarded (no deduct).')
+                              + (d.shortfall_card ? ` ${fmtG(d.shortfall_card_g)}g couldn't be charged to the spool picked then — `
+                                  + 'they\'re on a new card: pick another spool, or Discard.' : '');
+                        if (d.shortfall_card) toast(words, 'warning', 7000); else toast(words, 'info');
                         // Group 64 fix review: the next card slides up under the pointer
                         // here too, as after Confirm (R1).
                         if (window.fccShieldNextPress) window.fccShieldNextPress();
                         card.remove(); updateCount(); refreshBadge();
+                        if (d.shortfall_card) await showNewCard(printer, d.shortfall_card);
                         if (body.querySelector('.fcc-cr-card')) sayOnPanel(words);     // PI1
                         closeIfEmpty();
                     } else {

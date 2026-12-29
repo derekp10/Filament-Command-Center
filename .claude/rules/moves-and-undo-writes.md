@@ -48,7 +48,7 @@ Several spools onto a single-occupancy target are refused before any read (`bloc
 
 `record_source` (Group 40.5, the Printer picker's answer): `''` records nothing, `{box, slot}` exactly that slot (validated strictly at step 4: a multi-slot box's slot feeding this head that no other spool holds, else `blocked_reason: record_source` with nothing written; re-checked at the write, which records nothing if the slot was taken meanwhile); a spool arriving from somewhere keeps its trail and the answer says `record_source_ignored` and names the trail kept (`record_source_kept`), which both toasts show ("its home stays PM-DB-2"). `_ghost_trail_from` gives a spool with no `container_slot` the slot `''`, never None (2026-10-21).
 
-**A toolhead changed in the middle of a print (Group 72):** once the head's write landed, `_note_print_change` notes the change on the running print and the answer carries `print_changes`, the chained load's too, for the page's question (moves.md, print-charges.md). It never fails the move. A re-scan onto the spool's own head, a head that shares its position with another (an MMU's), and one that held no spool when the print began ask nothing.
+**A toolhead changed in the middle of a print (Group 72):** once the head's write landed, `_note_print_change` notes the change on the running print and the answer carries `print_changes`, the chained load's too, for the page's question (moves.md, mid-print-changes.md). It never fails the move. A re-scan onto the spool's own head, a head that shares its position with another (an MMU's), and one that held no spool when the print began ask nothing.
 
 ## Writes: a move into a dryer box
 

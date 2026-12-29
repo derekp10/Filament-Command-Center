@@ -108,6 +108,12 @@ def test_a_card_with_no_answered_change_says_no_such_thing(p, tmp_path):
     assert not card.all("fcc-cr-still-asks") and "FCC still asks" not in card.text()
 
 
+def test_a_print_nobody_was_asked_about_never_says_you_answered(another_at_the_end, tmp_path):
+    """Its spool was weighed while it printed (print_monitor._swaps_at_end)."""
+    why = one(draw(tmp_path, dict(another_at_the_end, asks_unanswered=True)), "fcc-cr-still-asks")
+    assert why.text() == f"FCC asks because {RED} was on RCOI-5 when the print ended, and you had named {SNOW}."
+
+
 def test_a_heads_spools_are_named_in_its_note_its_boxes_and_its_lists(another_at_the_end, tmp_path):
     card = draw(tmp_path, another_at_the_end)
     note = one(card, "fcc-cr-line-note")
@@ -150,20 +156,25 @@ def test_a_weighed_spool_that_never_left_is_not_said_to_have(p, tmp_path):
     assert "left RCOI-5" not in note and "off its head" not in note, note
 
 
-@pytest.mark.parametrize("what", ["weighed", "typed"])
-def test_a_card_for_a_spool_only_weighed_never_says_one_was_changed(p, tmp_path, what):
-    """The same record put right, and #229's weight changed at a later pause. The card was headed
-    "spool changed mid-print", and told of a run-out and a replacement."""
+def _changed_later(p, what, sid=229, stood=None):
+    """FCC had it wrong, #229 was on RCOI-5 all along, and `sid`'s weight changed as the print went on."""
     p.tick("PRINTING", 0.10).at("13:06").tick("PAUSED", 0.42)
     p.at("13:07").swap(229, answer="out_of_date")
-    p.at("13:09").tick("PRINTING", 0.42).at("13:40").tick("PAUSED", 0.70)
+    if stood:
+        p.at("13:08").weigh(229, stood)
+    p.at("13:09").tick("PRINTING", 0.42).at("13:40").tick("PRINTING", 0.70)
     p.at("13:41")
     if what == "weighed":
-        p.weigh(229, 932.0)
+        p.weigh(sid, 832.0)
     else:
-        p.spool(229)["used_weight"] = 68.0
-    p.at("13:42").tick("PRINTING", 0.70)
-    card = draw(tmp_path, _finish(p).card)
+        p.spool(sid)["used_weight"] = 168.0
+    return _finish(p.at("13:42").tick("PRINTING", 0.70))
+
+
+@pytest.mark.parametrize("what", ["weighed", "typed"])
+def test_a_card_for_a_spool_only_weighed_never_says_one_was_changed(p, tmp_path, what):
+    """The card was headed "spool changed mid-print", and told of a run-out and a replacement."""
+    card = draw(tmp_path, _changed_later(p, what, stood=959.92 if what == "typed" else None).card)
     asks = one(card, "fcc-cr-still-asks")
     why = (f"{SNOW} was weighed on Quick-Weigh at 13:41, while it was on RCOI-5" if what == "weighed" else
            f"{SNOW} changed weight while it was on RCOI-5, and FCC can't tell whether that counted this print")
@@ -173,6 +184,23 @@ def test_a_card_for_a_spool_only_weighed_never_says_one_was_changed(p, tmp_path,
         "marked ⚠️ below, then Confirm. Or Discard.")
     assert f"⚖️ {INDX} — a spool's weight changed mid-print" in card.text()
     assert "spool changed" not in card.text() and "run-out" not in card.text(), card.text()
+
+
+@pytest.mark.parametrize("what", ["weighed", "typed"])
+def test_the_grams_of_one_weighed_while_it_printed_say_when(p, tmp_path, what):
+    """They wait alone, and the uncharged-grams card said its spool "changed weight after this print
+    ended", three times over."""
+    black = "#243 Acme PETG (Black)"
+    card = draw(tmp_path, _changed_later(p, what, sid=243).rest)
+    assert one(card, "fcc-cr-short-title").text() == f"⚖️ {INDX} — 75.32g held: {black} changed weight during this print"
+    assert one(card, "fcc-cr-short-banner").text() == (
+        f"FCC held these grams instead of charging them: {black} changed weight while this print ran, and FCC can’t "
+        "tell how much of it the scale counted. The grams filled in are all that it printed: change it to what was "
+        "printed after that, or to 0 g if the scale counted all of it, then Apply. Or Discard.")
+    note = one(card, "fcc-cr-weighed").text()
+    assert note.startswith("⚠️ Its weight changed since this print began: check its grams first" + black), note
+    assert note.endswith("charge only what it printed after that."), note
+    assert "after this print" not in card.text() and "after the print" not in card.text(), card.text()
 
 
 def test_the_uncharged_grams_card_names_the_spool_that_ran_out(p, tmp_path):
