@@ -2692,8 +2692,7 @@ def _at_which_stop(entry, change, captured):
         return None
     if _stop_since(entry, change, captured) is not None:
         return "The print has stopped again since FCC asked"
-    if (int(entry.get('misses') or 0) >= _LOST_AFTER_MISSES
-            or float((entry.get('unseen_run') or {}).get('back_at') or 0) > float(change['noted_at'])):
+    if int(entry.get('misses') or 0) >= _LOST_AFTER_MISSES or entry.get('unseen_run'):      # (a stop seen ends that)
         return "FCC lost sight of the print since it asked"
     return None
 
