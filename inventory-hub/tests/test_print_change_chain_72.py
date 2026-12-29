@@ -160,7 +160,8 @@ def test_a_slip_that_is_undone_opens_the_change_it_closed(desk, then, rows):
     assert asked["requires_confirm"] and "FCC also forgets" not in asked["msg"], asked
     done = desk.post("/api/undo", confirm=True, undo_id=asked["undo_id"], restore=asked["restore"],
                      confirmed_toolheads=["RCOI-5"])
-    assert done["success"] and "RCOI-5's change in job 1142 is open again, so its review asks when the print ends." in done["msg"], done
+    assert done["success"] and "RCOI-5's change in job 1142 is open again, so its review asks when the print ends, if " \
+        "the print used it." in done["msg"], done
     assert at(p)[1] == "RCOI-5"
     p.at("13:40").tick("PAUSED", 0.70)
     if then:

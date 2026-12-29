@@ -549,7 +549,7 @@ def test_an_unanswered_change_never_leaves_an_old_name_behind(run_out):
     white = "Acme PETG (White)"
     assert [_words(m) for _c, m in run_out.log] == [
         f"🔁 XL-1 changed again during job 1142 (#229 {white} → #300 {white}), and its earlier change "
-        f"(#42 {white} → #229 {white}) has no answer, so its review asks when the print ends."]
+        f"(#42 {white} → #229 {white}) has no answer, so its review asks when the print ends, if the print used it."]
     # ... and no split is promised for a head whose review asks.
     assert run_out.answer(change, "came_off")["msg"] == (
         "XL-1: #229 came off at ~80% of job 1142, and #300 prints from there. An earlier "
@@ -572,7 +572,7 @@ def test_a_spool_fcc_never_saw_go_on_is_left_to_the_review(printing, head):
     white = "Acme PETG (White)"
     assert [_words(m) for _c, m in printing.log] == [
         f"🔁 XL-1 changed during job 1142 (#300 {white} → #229 {white}). FCC had #42 {white} down for it and "
-        f"didn't see #300 {white} go on, so its review asks when the print ends."]
+        f"didn't see #300 {white} go on, so its review asks when the print ends, if the print used it."]
     # The next change is asked about as any other, and the resume finds nothing to add.
     change = printing.load(0, 88)
     assert (change["from_sid"], change["to_sid"]) == (229, 88)
@@ -780,7 +780,7 @@ def test_a_spool_scanned_as_it_printed_is_a_change_at_a_later_prompts_resume(pri
     printing.tick("PRINTING", 0.80)
     assert printing.swaps == [(0, 42, 229, 0.40, None)] and printing.open == [(0, 42, 229)]
     assert printing.said("with a spool changed (T0: #42 → #229). FCC can't tell where in the print it came off, so its "
-                         "review asks when the print ends."), printing.log
+                         "review asks when the print ends, if the print used it and nobody answers first."), printing.log
 
 
 def test_the_resumes_line_names_the_change_it_found_though_another_head_changed_later(printing):
@@ -1582,8 +1582,17 @@ def test_the_resume_names_the_spools_it_finds_changed(run_out, monkeypatch):
     (line,) = run_out.said("resumed job 1142")
     assert _words(line) == ("🔁 XL: resumed job 1142 at ~43.0%, after a run-out, with a spool changed (T0: #42 Acme "
                             "PETG (White) → #229 Acme PETG (White)): FCC splits its grams at the change, and its review "
-                            "asks when the print ends.")
+                            "asks when the print ends, if the print used it.")
     assert line.count("fcc-log-swatch") == 2 and lists == [False] and run_out.spool_reads == [42]
+
+
+def test_the_resume_says_that_an_answer_still_settles_an_open_question(run_out):
+    """It said only that the review asks, and then the change was answered and the print charged with no review."""
+    run_out.load(0, 229)
+    run_out.tick("PRINTING", 0.43)
+    (line,) = run_out.said("resumed job 1142")
+    assert line.endswith("FCC splits its grams at the change, and its review asks when the print ends, if the print used it "
+                         "and nobody answers first."), line
 
 
 def test_the_resume_says_what_it_was_told_already(run_out):
@@ -1635,7 +1644,7 @@ def test_with_finished_prints_left_alone_only_a_cancelled_one_is_promised(run_ou
     run_out.log.clear()
     again = run_out.answer(run_out.load(0, 42), "came_off")
     (line,) = run_out.said("has no answer, so its review")
-    assert _words(line).endswith("has no answer, so its review asks if the print is cancelled.")
+    assert _words(line).endswith("has no answer, so its review asks if the print is cancelled and used it.")
     assert again["msg"].endswith(" An earlier change on XL-1 has no answer, so the print's review, if it is cancelled, "
                                  "asks how to split its grams.")
     assert print_monitor._answer_refused("ended", 1142, "XL-1")["msg"] == (

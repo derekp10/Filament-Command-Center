@@ -1314,6 +1314,9 @@ def _track_print_edge(printer_name, state_info, fb_url):
                                  and str(ev.get('from_sid')) != str(ev.get('to_sid'))]
                         if _new or _told:
                             _evs = _new or _told
+                            _asked = {c.get('position') for c in e.get('pending_changes') or []}
+                            _open = all(ev.get('unplaced') != 'unseen' and
+                                        print_deduct._norm_pos(ev.get('position')) in _asked for ev in _new)
                             _d = ", ".join(
                                 f"T{ev.get('position')}: #{ev.get('from_sid')} → #{ev.get('to_sid')}"
                                 for ev in _evs)
@@ -1321,10 +1324,11 @@ def _track_print_edge(printer_name, state_info, fb_url):
                             _then = (". FCC records the change; print-file downloads are off on this "
                                      "FCC, so it charges nothing for this print." if not _downloads_on() else
                                      # Group 72: a change it can't place is never split.
-                                     f". FCC can't tell where in the print it came off{_so_its_review_asks()}."
+                                     ". FCC can't tell where in the print it came off"
+                                     f"{_so_its_review_asks(still_open=_open)}."
                                      if any(ev.get('unplaced') for ev in _new) else
                                      # ... and one nobody answered for is only filled in on the card.
-                                     f": FCC splits its grams at the change{_so_its_review_asks(', and')}.")
+                                     f": FCC splits its grams at the change{_so_its_review_asks(', and', _open)}.")
                             changed_line = (
                                 f"🔁 {printer_name}: resumed job {swap_jid} at {_at}"
                                 f"{', after a run-out,' if swap_runout else ''} with "
@@ -2347,7 +2351,7 @@ def note_head_change(printer_name, toolhead, position, spool, residents=()):
                 spools = {str(from_sid): waiting['spools'].get(str(from_sid)) or {}, str(to_sid): spools[str(to_sid)]}
                 cut = _change_cut(entry, pos, state_now, now, waiting) if waiting['where'] == 'printing' else {}
                 change = dict(waiting, **dict(cut, **here), to_sid=to_sid, spools=spools, said=None,
-                              instead_of={k: waiting.get(k) for k in _SCAN_KEYS})
+                              instead_of={k: waiting.get(k) for k in (*_SCAN_KEYS, *cut)})
                 change['reached'] = max(reached, change['progress'])
                 before = _head_record(entry, pos)
                 _stand_for(entry, waiting, change if asked else None)
@@ -2427,7 +2431,8 @@ def _noted_swap(entry, change, captured=None, here=None):
     """The swap event a change is, cut where it was noted and with no answer on it (`captured`:
     the one a resume recorded for it, which this stands for; `here`: _stop_since's). `unplaced`
     says why FCC can't place it: "unseen", FCC couldn't see the printer; "printing", the record
-    changed while the print ran and no stop was near, so only an answer could say what that means."""
+    changed while the print ran and no stop was near, so only an answer could say what that means
+    (_record_answer has a third, "stops": FCC can't tell at which one the answer meant)."""
     pos, point = change['position'], round(float(change['progress']), 6)
     others = [ev for ev in _head_events(entry.get('swap_log'), pos) if ev is not captured]
     event = {'seq': len(entry.get('swap_log') or []), 'position': pos, 'progress': change['progress'],
@@ -2543,10 +2548,12 @@ def _cut_as_noted(entry, added):
     return log[-added:]
 
 
-def _so_its_review_asks(so=", so"):
-    """The end of a line about a change FCC can't settle, as far as a review will ask about it."""
-    return {"all": f"{so} its review asks when the print ends",
-            "cancelled": f"{so} its review asks if the print is cancelled"}.get(_asks_about(), "")
+def _so_its_review_asks(so=", so", still_open=False):
+    """The end of a line about a change FCC can't settle, as far as a review will ask about it
+    (`still_open`: an answer can settle it yet)."""
+    used = " used it" + (" and nobody answers first" if still_open else "")
+    return {"all": f"{so} its review asks when the print ends, if the print{used}",
+            "cancelled": f"{so} its review asks if the print is cancelled and{used}"}.get(_asks_about(), "")
 
 
 def _say_unanswered(job_id, toolhead, spools, from_sid, to_sid, had, waiting):
@@ -2640,7 +2647,7 @@ def _record_answer(entry, change, answer, now):
         event = _answered_swap(entry, change, captured, now)
         unsure = change['where'] == 'last_pause' and _stop_since(entry, change, captured) is not None
         if unsure:
-            event['unplaced'] = 'printing'      # "at that pause": the one FCC asked about, or this one
+            event['unplaced'] = 'stops'     # "at that pause": the one FCC asked about, or this one
         events.append(event)
     else:
         here = _head_events(events, pos)

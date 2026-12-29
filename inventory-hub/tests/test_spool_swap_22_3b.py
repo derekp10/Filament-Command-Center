@@ -473,10 +473,11 @@ def test_a_resume_with_no_change_says_so_in_words():
 def test_a_resume_with_a_change_names_it_in_words():
     lines = _resume_lines({0: 100}, {0: 200})
     assert lines == ["🔁 XL: resumed job 9 at ~60.0%, after a run-out, with a spool changed "
-                     "(T0: #100 → #200): FCC splits its grams at the change, and its review asks if the print is cancelled."], lines
+                     "(T0: #100 → #200): FCC splits its grams at the change, and its review asks if the print is cancelled "
+                     "and used it."], lines
     lines = _resume_lines({0: 100}, {0: 200}, pause_state="PAUSED")
     assert lines == ["🔁 XL: resumed job 9 at ~60.0% with a spool changed (T0: #100 → #200): FCC "
-                     "splits its grams at the change, and its review asks if the print is cancelled."], lines
+                     "splits its grams at the change, and its review asks if the print is cancelled and used it."], lines
 
 
 def test_the_latch_keeps_no_file_meta():
