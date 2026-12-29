@@ -35,7 +35,7 @@ import threading
 import unicodedata
 
 FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "label_helper")
-FILES = ("fcc-label-helper.ps1", "fcc-label-tray.cs", "fcc-label-setup.ps1")
+FILES = ("fcc-label-helper.ps1", "fcc-label-tray.cs", "fcc-label-setup.ps1", "FCC label helper.cmd")
 GET = "get.ps1"             # the text the pasted line fetches, with {{FCC}}, {{PRINTER}} and {{NAME}} to fill in
 CMD_NAME = "Set up FCC label printing.cmd"
 _URL = re.compile(r"^https?://[A-Za-z0-9._\-]+(?::[0-9]{1,5})?$|^https?://\[[0-9A-Fa-f:.]+\](?::[0-9]{1,5})?$")

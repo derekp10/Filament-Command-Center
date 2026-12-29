@@ -27,6 +27,8 @@ The pictures are in `review-samples/2026-12-27-mid-print-change/` (git-ignored),
 
 5. **Every spool is named with its swatch, its number and its name,** never its number alone (his note on all four pictures: "we really should include the name and the swatch color as well instead of just only referencing the spool id, so it's easier for the user to see what is what"). That is: the question's words and its buttons, the move's two toasts ("Loaded …", "… → your buffer"), the answer's toast and log line, the charge's log lines, and the card's "charge to" box and weighed note. Pictures 5 and 6 show it. A swatch never stands on another line than its number. The other ~160 log lines that say only a number are their own buglist item.
 
+6. **The old spool's record had less left than it used, and it wasn't weighed: no card** (2026-12-29, asked after the group was built, with the card's picture: "I think 1 is fine. If it's wrong, and theres still something left, a re-weigh would fix it, with a weight update I think."). #42 gives what its record had, and one line says how much was charged to nobody. The card still opens where another spool may owe those grams: a change made as the print went on, or the spool on the toolhead at the end (the printer may have gone on from a spool joined to it). A review's Apply still asks as it did.
+
 Settled with the pictures: the title is "🔁 RCOI-5 changed mid-print" ("mid-print" never breaks across two lines), the old spool's tile says "38g before this print", and the hint reads "Enter or Esc leaves it for the print's review".
 
 ## Re-grounded 2026-12-27 (`dev` @ `5c318d6d`)

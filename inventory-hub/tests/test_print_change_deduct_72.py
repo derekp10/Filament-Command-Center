@@ -15,6 +15,7 @@ from __future__ import annotations
 import html
 import json
 import os
+import random
 import re
 import sys
 import time
@@ -2376,13 +2377,27 @@ def short(swapped):
     return swapped
 
 
+@pytest.fixture
+def short_as_it_printed(p):
+    """... changed as the print went on, at 42%: no stop says that nothing else had fed RCOI-5."""
+    p.tick("PRINTING", 0.10).at("13:06").tick("PRINTING", 0.42)
+    p.swap(229)
+    _record_had(p, 42, 980.0)
+    return p
+
+
+TOO_LITTLE = (f"⚠️ {INDX} RCOI-5: {WHITE} had only 20.0g left, so 10.08g of this print weren't charged to any spool. "
+              "If there is filament left on it, weigh it.")
+
+
 @pytest.mark.parametrize("weighed", [True, False])
-def test_a_held_spools_line_counts_only_its_own_share(short, weighed):
+def test_a_held_spools_line_counts_only_its_own_share(short_as_it_printed, weighed):
     """... and #229's weight changed while the file downloaded: two things on one head. The line
     said #229 had printed 64.28 g, and filled that in for a weight typed on Spoolman's page."""
-    short.during = lambda: (short.at("15:20").weigh(229, 930.0) if weighed else
-                            short.at("15:20").spool(229).update(used_weight=70.0))
-    p = _finish(short)
+    p = short_as_it_printed
+    p.during = lambda: (p.at("15:20").weigh(229, 930.0) if weighed else
+                        p.at("15:20").spool(229).update(used_weight=70.0))
+    _finish(p)
     assert (p.used(42), p.used(229)) == (1000.0, 70.0)
     assert p.rest["unresolved_usage"] == {"4": 54.2} and p.rest["total_grams"] == 54.2
     assert p.rest["shortfall_prefill"] == {"4": 0.0 if weighed else 54.2}
@@ -2394,10 +2409,182 @@ def test_a_held_spools_line_counts_only_its_own_share(short, weighed):
 
 
 def test_a_spool_whose_record_had_less_left_than_it_printed(short):
+    """Derek, 2026-12-29: "I think 1 is fine. If it's wrong, and theres still something left, a re-weigh
+    would fix it". It fed RCOI-5 till that stop, so no other spool owes the rest: one line, no card."""
     p = _finish(short)
-    assert (p.used(42), p.used(229)) == (1000.0, 64.2)
-    assert p.rest["unresolved_usage"] == {"4": 10.08}
+    assert (p.used(42), p.used(229), p.used(243)) == (1000.0, 64.2, 175.32)
+    assert (p.card, p.rest, p.said("weren't charged")) == (None, None, [TOO_LITTLE])
+    assert (p.ledger["grams"], p.ledger["short"]) == (171.42, 10.08) and "shortfall" not in p.ledger
+    assert not p.said("wasn't deducted")
+
+
+def test_its_card_opens_still_when_it_came_off_as_the_print_went_on(short_as_it_printed):
+    """The printer may have gone on from a spool joined to it before that, and nobody would hear of it."""
+    p = _finish(short_as_it_printed)
+    assert (p.used(42), p.used(229), p.said("weren't charged")) == (1000.0, 64.2, [])
+    assert p.rest["unresolved_usage"] == {"4": 10.08} and "short" not in p.ledger
     assert p.rest["shortfall_causes"]["4"]["why"] == "ran_out" and p.rest["shortfall_causes"]["4"]["sid"] == 42
+
+
+def test_nor_when_it_was_scanned_after_the_print_had_gone_on(ran_out):
+    """Resumed first, scanned after: it came off at that stop."""
+    p = ran_out
+    p.at("13:09").tick("PRINTING", 0.42)
+    p.at("13:10").swap(229)
+    _record_had(p, 42, 980.0)
+    _finish(p)
+    assert (p.used(42), p.used(229), p.card, p.rest) == (1000.0, 64.2, None, None)
+    assert p.said("weren't charged") == [TOO_LITTLE]
+
+
+@pytest.mark.parametrize("ends_on_it", [False, True])
+def test_a_spool_that_went_back_on_and_ran_short(swapped, ends_on_it):
+    """#42 again from 70% on, and off for #300 at 85%, or on RCOI-5 to the end, where the printer may have
+    gone on from a spool joined to it."""
+    p = swapped
+    if ends_on_it:
+        p.at("13:40").tick("ATTENTION", 0.70)
+        p.at("13:42").swap(42)
+        p.at("13:43").tick("PRINTING", 0.70)
+    else:
+        _again_from_70_to_85(p)
+    _record_had(p, 42, 980.0)
+    _finish(p)
+    used = 30.08 + (26.28 if ends_on_it else 12.0)
+    assert (p.used(42), p.used(229), p.card) == (1000.0, 37.92, None)
+    if ends_on_it:
+        assert p.rest["unresolved_usage"] == {"4": round(used - 20, 2)} and p.said("weren't charged") == []
+    else:
+        assert p.rest is None and p.said("weren't charged") == [TOO_LITTLE.replace("10.08g", f"{used - 20:.2f}g")]
+        assert p.ledger["short"] == round(used - 20, 2)
+
+
+def _again_from_70_to_85(p):
+    """#42 went back on RCOI-5 at 70%, and off for #300 at 85%, both at a stop."""
+    p.figures[0.85] = {4: 70.0, 6: 60.0, 7: 18.0}
+    p.at("13:40").tick("ATTENTION", 0.70)
+    p.at("13:42").swap(42)
+    p.at("13:43").tick("PRINTING", 0.70)
+    p.at("14:10").tick("ATTENTION", 0.85)
+    p.at("14:12").swap(300)
+    p.at("14:13").tick("PRINTING", 0.85)
+    return p
+
+
+def test_one_that_came_off_as_it_printed_once_still_asks(p):
+    """The first time as the print went on, the second at a stop: which of the two it had too little for, FCC can't say."""
+    p.tick("PRINTING", 0.10).at("13:06").tick("PRINTING", 0.42)
+    p.swap(229)
+    _again_from_70_to_85(p)
+    _record_had(p, 42, 980.0)
+    _finish(p)
+    assert (p.used(42), p.used(229), p.used(300), p.card) == (1000.0, 37.92, 19.28, None)
+    assert p.rest["unresolved_usage"] == {"4": 22.08} and p.said("weren't charged") == []
+
+
+def test_one_put_on_as_it_printed_still_asks(short_as_it_printed):
+    """#229 went on as the print went on, where nothing says #42 (or a spool joined to it) had stopped, and ran out
+    at a stop at 70%: #42 may owe what its record was short of."""
+    p = short_as_it_printed
+    _record_had(p, 229, 988.0)
+    p.at("13:07").tick("PRINTING", 0.43).at("13:40").tick("ATTENTION", 0.70).at("13:42").swap(300)
+    _finish(p.at("13:43").tick("PRINTING", 0.70))
+    assert (p.used(42), p.used(229), p.used(300), p.card) == (1000.0, 1000.0, 31.28, None)
+    assert p.rest["unresolved_usage"] == {"4": 26.0} and p.said("weren't charged") == []
+    assert p.rest["shortfall_causes"]["4"]["sids"] == [42, 229]
+
+
+def test_what_the_scale_had_of_it_is_no_part_of_what_its_record_was_short_of(swapped):
+    """Weighed while it was off, 5 g left: its 30.08 g till then are the scale's, and it had 5 g for the 12 after."""
+    swapped.at("13:20").weigh(42, 5.0)
+    p = _finish(_again_from_70_to_85(swapped))
+    assert (p.used(42), p.card, p.rest) == (1000.0, None, None)
+    assert p.said("so 7.00g of this print weren't charged") and (p.ledger["counted"], p.ledger["short"]) == (30.08, 7.0)
+
+
+@pytest.mark.parametrize("seed", range(60))
+def test_every_gram_of_an_answered_print_is_charged_said_or_asked_about_once(p, seed):
+    """One to three changes of RCOI-5 at stops or as it printed, some spools weighed after they came off, and
+    records with anything from nothing to plenty left."""
+    rng = random.Random(seed)
+    p.figures = {0.25: {4: 21.0, 6: 18.0, 7: 5.0}, 0.50: {4: 40.5, 6: 37.0, 7: 11.0}, 0.75: {4: 63.0, 6: 56.0, 7: 16.0}}
+    left = {42: rng.choice([0.0, 3.0, 18.5, 60.0, 500.0]), 229: rng.choice([4.0, 11.5, 300.0]), 300: rng.choice([2.0, 15.0, 400.0])}
+    for sid, had in left.items():
+        p.spool(sid)["used_weight"] = 1000.0 - had
+    p.at("13:00").tick("PRINTING", 0.0).at("13:01").tick("PRINTING", 0.10)
+    on, runs, weighed = 42, [[42, None, None]], {}            # [spool, from, how it came off]; what the scale had: runs before
+    for n, at in enumerate(sorted(rng.sample([0.25, 0.50, 0.75], rng.randint(1, 3)))):
+        how = rng.choice(["ATTENTION", "PAUSED", "PRINTING"])
+        p.at(f"13:{10 + 12 * n:02d}").tick(how, at)
+        new = rng.choice([s for s in (42, 229, 300) if s != on])
+        p.at(f"13:{11 + 12 * n:02d}").swap(new)
+        p.at(f"13:{12 + 12 * n:02d}").tick("PRINTING", at)
+        runs[-1][2] = (at, how)
+        runs.append([new, at, None])
+        if rng.random() < 0.3 and on not in weighed:
+            p.at(f"13:{14 + 12 * n:02d}").weigh(on, left[on] if left[on] > 9 else 9.0)
+            weighed[on] = len(runs)
+        on = new
+    _finish(p)
+    led, card = p.ledger, p.rest
+    assert p.card is None and led, (runs, p.log[-3:])
+    asked = sum(sum(card["unresolved_usage"].values()) for card in [card] if card)
+    parts = [led["grams"], led.get("counted", 0), led.get("short", 0), led.get("shortfall", 0)]
+    assert round(sum(parts), 2) == 181.5 and (asked == led.get("shortfall") if card else led.get("shortfall", 0) < 1.0), (runs, led)
+    lines = [_shown(m) for m in p.said("weren't charged to any spool")]
+    said = sum(float(m.split("so ")[1].split("g of this")[0]) for m in lines)
+    assert round(said, 2) == led.get("short", 0), (runs, lines)
+    # A card only where a spool that ran short fed RCOI-5 to the end, or went on or came off as the print went on,
+    # and no line about one of those. What the scale counted of it is no doubt.
+    in_doubt = {run[0] for n, run in enumerate(runs) if n >= weighed.get(run[0], 0) and (
+        run[2] is None or "PRINTING" in (run[2][1], runs[n - 1][2][1] if n else ""))}
+    assert not {int(re.search(r"RCOI-5: #(\d+)", m)[1]) for m in lines} & in_doubt, (runs, lines)
+    if card:
+        cause = card["shortfall_causes"]["4"]
+        assert {str(s) for s in cause.get("sids") or [cause["sid"]]} <= {str(s) for s in in_doubt}, (runs, cause)
+
+
+def test_a_hundredth_too_few_is_no_word_at_all(swapped):
+    _record_had(swapped, 42, 969.96)            # 30.04 g for its 30.08
+    p = _finish(swapped)
+    assert (p.used(42), p.card, p.rest, p.said("weren't charged")) == (1000.0, None, None, [])
+    assert "short" not in p.ledger and "shortfall" not in p.ledger
+
+
+def test_its_card_opens_still_when_fcc_had_the_spool_after_it_wrong(p):
+    """#229's label, read as it printed, was the wrong one: #300 is on RCOI-5 since then. So #42 came off
+    as the print went on, whichever spool came after it."""
+    p.tick("PRINTING", 0.10).at("13:06").tick("PRINTING", 0.42)
+    p.load(229)
+    p.at("13:40").tick("PAUSED", 0.70)
+    p.at("13:41").swap(300, answer="out_of_date")
+    p.at("13:42").tick("PRINTING", 0.70)
+    _record_had(p, 42, 980.0)
+    _finish(p)
+    assert (p.used(42), p.used(229), p.used(300), p.card) == (1000.0, 10.0, 59.2, None)
+    assert p.rest["unresolved_usage"] == {"4": 10.08} and p.said("weren't charged") == []
+
+
+def test_the_other_spool_ran_short_too(short):
+    """#229's record had 40 g for its 54.2, and it was on RCOI-5 at the end: the card asks about those 14.2 g,
+    names it alone, and offers #42 as run out."""
+    _record_had(short, 229, 960.0)
+    p = _finish(short)
+    cause = p.rest["shortfall_causes"]["4"]
+    assert p.rest["unresolved_usage"] == {"4": 14.2} and (cause["why"], cause["sid"]) == ("ran_out", 229)
+    assert "sids" not in cause and p.said("weren't charged") == [TOO_LITTLE]
+    assert {h["sid"]: h["archived"] for h in p.rest["heads_at_end"] if h["position"] == 4} == {42: True, 229: True}
+    (line,) = p.said("wasn't deducted")
+    assert _shown(line).startswith(f"⚠️ {INDX}: 14.20g of '{FILE}' wasn't deducted ({SNOW}'s record hit 0 g on RCOI-5) —")
+
+
+def test_the_other_spools_question_says_nothing_of_it(short):
+    """#229 was weighed after the print: its card asks about its own grams alone."""
+    short.during = lambda: short.at("15:20").weigh(229, 930.0)
+    p = _finish(short)
+    assert p.rest["unresolved_usage"] == {"4": 54.2} and p.rest["shortfall_prefill"] == {"4": 0.0}
+    assert p.rest["shortfall_causes"]["4"]["words"].endswith("54.20 g") and p.said("weren't charged") == [TOO_LITTLE]
+    assert (p.ledger["shortfall"], p.ledger["short"]) == (54.2, 10.08)
 
 
 def test_a_write_spoolman_refuses_waits_on_the_card(swapped):
@@ -2422,9 +2609,9 @@ def test_two_writes_refused_beside_a_line_with_no_spool_say_what_to_do(swapped):
     assert _shown(p.said("wasn't deducted")[0]).endswith(" — Apply them again in 🛑 Review, or Discard.")
 
 
-def test_a_line_with_no_spool_is_still_a_pick(short):
-    short.sm.script("PATCH", "/api/v1/spool/231", (500, {"message": "nope"}))
-    p = _finish(short)
+def test_a_line_with_no_spool_is_still_a_pick(short_as_it_printed):
+    short_as_it_printed.sm.script("PATCH", "/api/v1/spool/231", (500, {"message": "nope"}))
+    p = _finish(short_as_it_printed)
     assert len(p.rest["spools"]) == 1 and p.rest["unresolved_usage"]
     assert p.said("wasn't deducted")[0].endswith(" — pick the spool that took it in 🛑 Review, or Discard.")
 

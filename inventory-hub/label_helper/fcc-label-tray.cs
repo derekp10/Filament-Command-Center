@@ -195,7 +195,7 @@ public static class FccTray {
 
   static void Run(bool show) {
     Native.SystemDpi();
-    try { Native.SetCurrentProcessExplicitAppUserModelID("FCC.LabelHelper"); } catch (Exception) { }
+    try { Native.SetCurrentProcessExplicitAppUserModelID(AppId); } catch (Exception) { }
     Application.EnableVisualStyles();
     using (var g = Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96f;
     Application.ThreadException += delegate(object s, ThreadExceptionEventArgs e) { Trouble(e.Exception); };
@@ -483,16 +483,36 @@ public static class FccTray {
     return Process.Start(new ProcessStartInfo(exe, LaunchWords(helperFolder, show)) { UseShellExecute = true, WindowStyle = Unseen ? ProcessWindowStyle.Hidden : ProcessWindowStyle.Minimized, WorkingDirectory = helperFolder });
   }
 
-  // The same as a shortcut: the Start menu's entry, and the one that starts it at log-in. Through
-  // Windows' own interface: the script host's (WScript.Shell) loses letters outside the PC's code
-  // page, and a person's folder is named for them.
+  // The same as a shortcut: the Start menu's entry (`show`), and the one that starts it at log-in.
+  // Through Windows' own interface: the script host's (WScript.Shell) loses letters outside the PC's
+  // code page, and a person's folder is named for them.
+  // The Start menu's entry opens the helper's own .cmd, which starts it the same way. Windows gives the
+  // name and the icon of an entry there to every program like the one it starts: one that started
+  // conhost had Task Manager call every conhost on the PC "FCC label helper", Docker's too (Derek,
+  // 2026-12-29). What starts at log-in gives no names. With the app id the helper takes for itself, the
+  // entry's name goes to the helper alone.
   public static void Link(string path, string helperFolder, bool show) {
     var link = (IShellLinkW)new ShellLink();
-    link.SetPath(conhost); link.SetArguments(LaunchWords(helperFolder, show)); link.SetWorkingDirectory(helperFolder);
-    link.SetShowCmd(7); link.SetDescription("Prints the labels FCC sends to the label printer on this PC.");
+    var cmd = Path.Combine(helperFolder, "FCC label helper.cmd");
+    if (show && File.Exists(cmd)) link.SetPath(cmd);
+    else { link.SetPath(conhost); link.SetArguments(LaunchWords(helperFolder, show)); }
+    if (show) NameApp(link);
+    link.SetWorkingDirectory(helperFolder); link.SetShowCmd(7); link.SetDescription("Prints the labels FCC sends to the label printer on this PC.");
     var ico = Path.Combine(helperFolder, "FCC label helper.ico");
     if (File.Exists(ico)) link.SetIconLocation(ico, 0);
     ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Save(path, true);
+  }
+
+  // The app a program or a shortcut says it is, for Windows (System.AppUserModel.ID).
+  const string AppId = "FCC.LabelHelper";
+  static void NameApp(IShellLinkW link) {
+    var words = Marshal.StringToCoTaskMemUni(AppId);
+    try {
+      var key = new PropertyKey { Set = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), Id = 5 };
+      var value = new PropVariant { Kind = 31, Words = words };      // VT_LPWSTR
+      var store = (IPropertyStore)link; store.SetValue(ref key, ref value); store.Commit();
+    } catch (Exception) { }                                          // it opens without a name of its own
+    finally { Marshal.FreeCoTaskMem(words); }
   }
 
   // The set-up script does what outlives this helper: it removes it, puts the newer one in its place,
@@ -807,6 +827,14 @@ interface IShellLinkW {
   void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder path, int most, out int index); void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string path, int index);
   void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string path, uint reserved); void Resolve(IntPtr window, uint flags); void SetPath([MarshalAs(UnmanagedType.LPWStr)] string path);
 }
+
+[ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99")]
+interface IPropertyStore {
+  void GetCount(out uint n); void GetAt(uint i, out PropertyKey key);
+  void GetValue(ref PropertyKey key, out PropVariant value); void SetValue(ref PropertyKey key, ref PropVariant value); void Commit();
+}
+[StructLayout(LayoutKind.Sequential, Pack = 4)] struct PropertyKey { public Guid Set; public uint Id; }
+[StructLayout(LayoutKind.Sequential)] struct PropVariant { public ushort Kind, A, B, C; public IntPtr Words, More; }
 
 static class Native {
   [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);

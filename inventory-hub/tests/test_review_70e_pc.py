@@ -27,14 +27,14 @@ import pytest
 import label_helper_files
 import label_jobs
 from test_label_helper_70b import HARNESS, HELPER, _printer, _writes
-from test_label_tray_70e import (PC, POWERSHELL, SOURCE, _described, _row, _said, _tell, _until, alone, alone_url,  # noqa: F401
+from test_label_tray_70e import (PC, POWERSHELL, SOURCE, _described, _opens, _row, _said, _tell, _until, alone, alone_url,  # noqa: F401
                                  fcc, place)
 
 pytestmark = pytest.mark.skipif(not POWERSHELL, reason="Windows PowerShell isn't on this machine")
 
 BY_HAND = "Start-Sleep -Seconds 150\r\n"           # a helper from before Group 70e, as far as the set-up can tell
 OLD_SETTINGS = {"send": "commands", "printer": "Brother PT-P710BT", "ask_every_seconds": 7}      # as its README had them filled in
-PROGRAM = ("fcc-label-helper.ps1", "fcc-label-tray.cs", "fcc-label-setup.ps1")
+PROGRAM = ("fcc-label-helper.ps1", "fcc-label-tray.cs", "fcc-label-setup.ps1", "FCC label helper.cmd")
 
 if os.name == "nt":
     K = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -139,7 +139,7 @@ def _newer(pc):  # noqa: F811
     """FCC has newer files, each of them."""
     for n in PROGRAM:
         with open(pc.fcc.served / n, "ab") as f:
-            f.write(b"// newer\r\n" if n.endswith(".cs") else b"# newer\r\n")
+            f.write({"cs": b"// newer\r\n", "cmd": b"rem newer\r\n"}.get(n.rsplit(".", 1)[1], b"# newer\r\n"))
 
 
 def _files(pc):  # noqa: F811
@@ -293,7 +293,7 @@ def test_an_update_that_goes_back_waits_for_the_files_it_puts_back(pc):  # noqa:
     before = _files(pc)
     _newer(pc)
     _shorter(pc.fcc.served / "fcc-label-setup.ps1", swapS=4)
-    first, last = pc.folder / PROGRAM[0], pc.folder / PROGRAM[2]
+    first, last = pc.folder / PROGRAM[0], pc.folder / PROGRAM[-1]
     scans = []
 
     def scan():                                   # the first file, from its newer one's arrival until past the going back
@@ -309,6 +309,42 @@ def test_an_update_that_goes_back_waits_for_the_files_it_puts_back(pc):  # noqa:
     t.join(30)
     assert code == 1 and scans and _files(pc) == before
     assert len(pc.running()) == 1
+
+
+def _as_before(pc):  # noqa: F811
+    """The installed helper as the one of 2026-12-24 left it: three files, and a Start menu entry that starts conhost."""
+    entry = pc.root / "Start menu" / "FCC label helper.lnk"
+    (pc.folder / "FCC label helper.cmd").unlink()
+    _make_link(pc, entry, pc.folder)
+    setup = pc.folder / "fcc-label-setup.ps1"
+    text = setup.read_bytes()
+    assert text.count(b", 'FCC label helper.cmd')") == 1
+    setup.write_bytes(text.replace(b", 'FCC label helper.cmd')", b")"))
+    assert _opens(pc, entry).lower().endswith(r"\system32\conhost.exe")
+    return entry
+
+
+def test_an_older_helpers_start_menu_entry_is_mended_by_its_first_update(pc):  # noqa: F811
+    """Windows gave the entry's name to every conhost on the PC. The older set-up knows nothing of the fourth file:
+    the newer one, which it fetches and runs, brings it and the entry that opens it."""
+    _installed(pc)
+    entry = _as_before(pc)
+    code, _ = pc.script(pc.folder / "fcc-label-setup.ps1", "-Update")
+    assert code == 0 and len(pc.running()) == 1
+    assert _opens(pc, entry) == str(pc.folder / "FCC label helper.cmd") and all(n in os.listdir(pc.folder) for n in PROGRAM)
+
+
+def test_a_set_up_kept_from_a_file_leaves_an_entry_that_opens(pc):  # noqa: F811
+    """Its older files stay for now, and the fourth isn't among them: an entry that opened it would open nothing."""
+    printer = _installed(pc)
+    entry = _as_before(pc)
+    _shorter(pc.fcc.served / "fcc-label-setup.ps1", swapS=1)
+    with held(pc.folder / "fcc-label-setup.ps1"):
+        code, said = pc.set_up(printer)
+    assert code == 0 and "Another program is using fcc-label-setup.ps1, so the helper's older files stay for now" in said
+    assert "FCC label helper.cmd" not in os.listdir(pc.folder) and _opens(pc, entry).lower().endswith(r"\system32\conhost.exe")
+    code, said = pc.set_up(printer)
+    assert code == 0 and _opens(pc, entry) == str(pc.folder / "FCC label helper.cmd"), said
 
 
 def test_settings_windows_wont_let_it_write_leave_no_token_behind(pc):  # noqa: F811

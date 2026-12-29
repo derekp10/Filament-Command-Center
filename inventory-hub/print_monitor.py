@@ -2621,10 +2621,17 @@ def _same_record(a, b):
 
 def _answered_swap(entry, change, captured, now):
     """The swap event a "came off here" answer records, cut where the change was."""
-    event = dict(_noted_swap(entry, change, captured), asked='came_off', asked_at=now)
-    if event.get('unplaced') == 'printing':
-        del event['unplaced']       # the answer says it: there
-    return event
+    return _told_there(_noted_swap(entry, change, captured), now)
+
+
+def _told_there(ev, now):
+    """The swap `ev` with "it came off here" on it, which says where one that was made as the
+    print went on was cut. That stays on it: no stop says that its spool had fed the head till then."""
+    told = dict(ev, asked='came_off', asked_at=now)
+    if told.get('unplaced') == 'printing':
+        del told['unplaced']
+        told['as_it_printed'] = True
+    return told
 
 
 def _put_down_weighed(entry):
@@ -2660,8 +2667,7 @@ def _record_answer(entry, change, answer, now):
         put = _put_right(here, change)
         if put and str(put[-1]['to_sid']) == str(to_sid):
             # "On it since ~42%": the spool before it came off there.
-            put[-1] = {k: v for k, v in dict(put[-1], asked='came_off', asked_at=now).items()
-                       if (k, v) != ('unplaced', 'printing')}
+            put[-1] = _told_there(put[-1], now)
         events = [ev for ev in events if not any(ev is h for h in here)] + put
         if all(print_deduct._same_spool(ev) for ev in here):
             _set_start(entry, pos, to_sid)
