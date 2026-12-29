@@ -478,8 +478,9 @@ def test_settings_save_only_what_was_changed(pg):
     save, box = pg.locator("#cfgset-save"), pg.locator('.cfgset-input[data-key="low_stock_g"]')
     save.click()
     pg.wait_for_timeout(200)
-    assert _saved(pg) == [] and "No changes to save" in toasts(pg)
+    assert _saved(pg) == [] and "Nothing left to save" in toasts(pg)
     for grams in ("300", "250"):            # and back again: the second save counts from the first
+        pg.wait_for_timeout(ARM_MS)         # Save takes no double click's second press
         box.fill(grams)
         save.click()
         pg.wait_for_function("() => document.getElementById('cfgset-status').textContent === '✓ Saved'")
@@ -495,6 +496,7 @@ def test_a_browsers_own_setting_can_be_set_back(pg):
     box = pg.locator('.cfgset-input[data-key="fcc.weighEntry.defaultMode"]')
     was = box.input_value()
     for mode in ("net" if was != "net" else "gross", was):
+        pg.wait_for_timeout(ARM_MS)         # Save takes no double click's second press
         box.select_option(mode)
         pg.locator("#cfgset-save").click()
         pg.wait_for_timeout(200)
@@ -1029,7 +1031,7 @@ def test_a_scan_over_force_location_presses_nothing(pg, at, label, delay):
     assert posts(pg, "/api/manage_contents") == [] and scanned(pg) == []
     assert pg.locator(".fcc-force-location").count() == 1
     assert (find.input_value(), pg.locator("#swal-override-loc").input_value()) == ("s", picked)
-    assert label in pg.locator("#swal-override-where").inner_text(), "nothing on the window says it was ignored"
+    assert label in pg.locator(".fcc-force-location").inner_text(), "nothing on the window says it was ignored"
     # A person's own keys still work there.
     pg.locator(".swal2-confirm").focus()
     pg.wait_for_timeout(2100)
@@ -1111,6 +1113,8 @@ def _maker(page):
     return "#vendoredit-save"
 
 
+@pytest.mark.parametrize("answer, said_first", [
+    (None, "FCC didn't answer"), ("<h1>Internal Server Error</h1>", "FCC's answer couldn't be read")], ids=["none", "an error page"])
 @pytest.mark.parametrize("prepare, path, whether", [
     (_force_move, "/api/manage_contents", "#57 was moved"),
     (_edit, "/api/update_filament", "your changes were saved"),
@@ -1122,16 +1126,17 @@ def _maker(page):
     (_maker, "/api/vendors/35", "your changes were saved"),
 ], ids=["Force Move", "Edit Filament", "a spool's delete", "a filament's delete", "a merge", "a location", "a location's delete",
         "a manufacturer"])
-def test_a_change_with_no_answer_is_never_called_failed(pg, prepare, path, whether):
+def test_a_change_with_no_answer_is_never_called_failed(pg, prepare, path, whether, answer, said_first):
     """It may have landed: "Delete failed: Failed to fetch" was said of a spool that was gone."""
     button = prepare(pg)
     lost = []
-    pg.route(f"**{path}", lambda r: (lost.append(r.request.method), r.abort()) if r.request.method != "GET" else r.fallback())
+    pg.route(f"**{path}", lambda r: r.fallback() if r.request.method == "GET" else (lost.append(r.request.method), (
+        r.abort() if answer is None else r.fulfill(status=500, content_type="text/html", body=answer)))[1])
     pg.locator(button).first.click()
-    pg.wait_for_function("() => document.body.innerText.includes(\"FCC didn't answer\")")
+    pg.wait_for_function("(w) => document.body.innerText.includes(w)", arg=said_first)
     assert len(lost) == 1
     said = pg.evaluate("() => document.body.innerText")
-    assert f"so the page can't tell whether {whether}." in said and "ailed" not in said, said
+    assert f"{said_first}, so the page can't tell whether {whether}." in said and "ailed" not in said, said
 
 
 def test_a_filament_merged_into_itself_is_said_so(pg):

@@ -1258,7 +1258,7 @@ const _wizEmptyWeightFollowsFilament = () => !wizardNativeTouched('spool', 'spoo
 const _wizSpoolEmptyWeightFrom = ({ filamentWt = null, vendor = null } = {}) => {
     const { value, source } = resolveEmptySpoolWeightSource({ filamentWt, vendor });
     window.wizardSetSpoolEmptyWeightInherited(value, source, vendor);
-    if (_wizBoxValue('wiz-spool-scale').trim() !== '') window.wizardCalcUsedWeight();
+    if (_wizBoxValue('wiz-spool-scale').trim() !== '' || wizardState.scaleRead) _wizRecountWeights();
     if (window.wizardRefreshSectionSummary) window.wizardRefreshSectionSummary('wiz-spool-weight-panel');
 };
 
@@ -1330,32 +1330,64 @@ const _wizPickedFilament = () => {
 };
 
 // The net weight Save will go by, NaN when none is known: the spool's own box, else its
-// filament's. An existing filament's is its record's, which no box of the form shows. Each weigh
+// filament's. In Edit Spool an emptied box is no clear: Save leaves it out and the spool keeps its
+// total. An existing filament's is its record's, which no box of the form shows. Each weigh
 // box read the form's box instead, so a part-used spool of a 1000 g filament weighed at 400 g was
 // recorded as a full 400 g spool (Group 73's review).
 const _wizNetWeight = () => {
     const own = parseFloat(_wizBoxValue('wiz-spool-initial_weight'));
     if (!isNaN(own)) return own;
+    const kept = wizardState.mode === 'edit_spool' ? parseFloat(wizardState.totalShown) : NaN;
+    if (!isNaN(kept)) return kept;
     if (wizardState.mode !== 'existing') return parseFloat(_wizBoxValue('wiz-fil-weight'));
     const fil = _wizPickedFilament();
     const net = fil ? Number(fil.weight) : NaN;
     return net > 0 ? net : NaN;
 };
 
-// Another net weight counts now: a filament was picked or its Net Weight typed (`filaments`), or
-// Spool Net Wt was typed. The box the person gave stands, and the others follow it
-// (`weightsFrom`: 'scale', 'remaining' or 'used', set as each sum is done; what Weigh from Scale
-// read is what is left). Before, a Remaining typed first left Total Used at 0, and Create
-// recorded a full spool. A Remaining FCC filled in itself is no figure of the person's.
+// The empty weight a reading of the scale counts from, NaN when none is known: the spool's own box
+// (which shows what it inherits where it follows its filament), else its filament's: a picked
+// one's is its record's or its brand's, never what the hidden form still holds.
+const _wizTare = () => {
+    const own = parseFloat(_wizBoxValue('wiz-spool-empty_weight'));
+    if (!isNaN(own)) return own;
+    if (wizardState.mode !== 'existing') return parseFloat(_wizBoxValue('wiz-fil-empty_weight'));
+    const fil = _wizPickedFilament() || {};
+    return parseFloat(resolveEmptySpoolWeightSource({ filamentWt: fil.spool_weight, vendor: fil.vendor }).value);
+};
+
+// The two sums, against a net weight that is known. Neither touches a reading that waits in
+// Scale Gross for its empty weight.
+const _wizUsedFromLeft = (net) => {
+    const left = parseFloat(_wizBoxValue('wiz-spool-remaining'));
+    if (!isNaN(left)) document.getElementById('wiz-spool-used').value = window.fmtGramsPrecise(Math.min(Math.max(net - left, 0), net));
+};
+const _wizLeftFromUsed = (net) => {
+    const used = parseFloat(_wizBoxValue('wiz-spool-used'));
+    if (!isNaN(used)) document.getElementById('wiz-spool-remaining').value = window.fmtGramsPrecise(Math.max(net - used, 0));
+};
+
+// Another net or empty weight counts now: a filament was picked, imported or its Net Weight typed,
+// or another kind of filament chosen (`filaments`), or the spool's own was typed. What the person
+// gave stands, and the other boxes follow it (`weightsFrom`: 'remaining', which a reading of the
+// scale is too once it is worked out, or 'used'; `scaleRead`: what the scale read, `gross` with the
+// spool or `net`, so no cap and no other empty weight is left in it). Before, a Remaining typed
+// first left Total Used at 0, and Create recorded a full spool. A Remaining FCC filled in itself is
+// no figure of the person's, and nor is one beside a reading that still waits for its empty weight.
 // The boxes' sums run on `input`, never on a key's release: a Tab that landed in Add Printed Wt
 // worked out its empty box, and the reading just typed in Scale was gone.
 const _wizRecountWeights = (filaments = false) => {
+    if (window.wizardCalcUsedWeight()) return;
     const from = wizardState.weightsFrom;
-    if (from === 'scale') { window.wizardCalcUsedWeight(); return; }
     const box = (id) => document.getElementById(id);
+    const drawn = () => {
+        if (window.wizardRefreshSectionSummary) window.wizardRefreshSectionSummary('wiz-spool-weight-panel');
+    };
     if (from === 'used') {
-        if (isNaN(_wizNetWeight())) box('wiz-spool-remaining').value = '';
-        window.wizardCalcRemainingFromUsed();
+        const net = _wizNetWeight();
+        if (isNaN(net)) box('wiz-spool-remaining').value = '';
+        else _wizLeftFromUsed(net);
+        drawn();
         return;
     }
     if (from !== 'remaining') return;
@@ -1369,12 +1401,19 @@ const _wizRecountWeights = (filaments = false) => {
     }
     const net = _wizNetWeight();
     if (isNaN(net)) return;
-    // The scale read more than the net weight before allowed.
-    if (read && Number.isFinite(read.read)) box('wiz-spool-remaining').value = window.fmtGramsPrecise(Math.min(read.read, net));
-    window.wizardCalcUsedFromRemaining();
-    if (read) wizardState.usedRead = Object.assign({}, read, { shown: _wizBoxValue('wiz-spool-used') });   // a reading still
+    const scale = wizardState.scaleRead;
+    const left = !scale ? NaN : (scale.gross != null ? scale.gross - _wizTare() : scale.net);
+    if (!isNaN(left)) box('wiz-spool-remaining').value = window.fmtGramsPrecise(Math.min(Math.max(left, 0), net));
+    _wizUsedFromLeft(net);
+    if (read) {                       // a reading still; over the net weight, Save says what it read
+        wizardState.usedRead = Object.assign({}, read, { shown: _wizBoxValue('wiz-spool-used') });
+        if (left > net) wizardState.usedRead.read = left;
+        else delete wizardState.usedRead.read;
+    }
+    drawn();
 };
 window.wizardNetWeightTyped = (filaments) => _wizRecountWeights(filaments);
+window.wizardEmptyWeightTyped = () => _wizRecountWeights();
 
 // The wizard's filament may have changed: the boxes that follow it show what the
 // filament Save will use gives. In Existing Filament mode that is the selected
@@ -1407,7 +1446,10 @@ window.wizardFollowFilament = (record = null) => {
             // Only while it is still the filament Save will use, in this session.
             if (!wizardState.spoolBoxesFollowFilament || wizardState.mode !== 'existing'
                 || String(wizardState.selectedFilamentId) !== String(id)) return;
-            if (d && d.success && d.data && String(d.data.id) === String(id)) _wizFollowApply(d.data);
+            if (!(d && d.success && d.data && String(d.data.id) === String(id))) return;
+            wizardState.pickedFilament = d.data;      // its net weight counts as well (Group 73)
+            _wizFollowApply(d.data);
+            _wizRecountWeights(true);
         }))
         .catch(() => {});
 };
@@ -1489,6 +1531,7 @@ const wizardReset = () => {
     wizardState.selectedFilamentId = null;
     wizardState.pickedFilament = null;
     wizardState.weightsFrom = null;     // _wizRecountWeights
+    wizardState.scaleRead = null;
     wizardState.externalMetaData = null;
     wizardState.lockedAfterSuccess = false;
     // Group 48.4: the last session's profile suggestion (its note, its pending
@@ -2246,6 +2289,7 @@ window.wizardSelectType = (mode, skipSearch = false) => {
     // Group 54 review (R2-1, R2-3): New Manual Form and Import Database make a new
     // filament, and Existing Filament goes back to the one selected there.
     window.wizardFollowFilament();
+    _wizRecountWeights(true);
 };
 
 window.wizardValidateSubmit = () => {
@@ -2283,6 +2327,8 @@ window.wizardRecheckScale = () => {
     if (window.wizardRefreshSectionSummary) window.wizardRefreshSectionSummary('wiz-spool-weight-panel');
 };
 
+// Works out the reading in Scale Gross, and answers whether it could: until its empty and net
+// weights are known it waits in its box, and the others stay as they are.
 window.wizardCalcUsedWeight = () => {
     const note = document.getElementById('wiz-spool-scale-note');
     // The closed Weight & Scale row says what the note says (66.10's picture walk).
@@ -2291,24 +2337,16 @@ window.wizardCalcUsedWeight = () => {
         if (window.wizardRefreshSectionSummary) window.wizardRefreshSectionSummary('wiz-spool-weight-panel');
     };
     const scaleWt = parseFloat(document.getElementById('wiz-spool-scale').value);
-    if (isNaN(scaleWt)) {
-        if (wizardState.weightsFrom === 'scale') wizardState.weightsFrom = 'remaining';   // emptied: what it read stays
-        say('');
-        return;
-    }
-    wizardState.weightsFrom = 'scale';
+    if (isNaN(scaleWt)) { say(''); return false; }
 
-    let emptyWt = parseFloat(document.getElementById('wiz-spool-empty_weight').value);
-    if (isNaN(emptyWt)) {
-        emptyWt = parseFloat(document.getElementById('wiz-fil-empty_weight').value);
-    }
+    const emptyWt = _wizTare();
     // Group 63.9(c): with no empty weight known at any level (the spool's box
     // shows its filament's or its brand's when it inherits one), a gross reading
     // can't be told from the spool's own weight: it used to count a missing tare
     // as 0 g, so the empty spool read as filament. Compute nothing, and say why.
     if (isNaN(emptyWt)) {
         say("Enter the spool's empty weight first: FCC needs it to tell the filament from the spool.");
-        return;
+        return false;
     }
     say('');
 
@@ -2316,8 +2354,10 @@ window.wizardCalcUsedWeight = () => {
     // 24.K — don't silently assume 1kg when no net weight is known anywhere.
     // Abort the derivation so the user supplies a real net weight first (a
     // defaulted-weight Prusament scan now leaves wiz-fil-weight blank).
-    if (isNaN(netWt)) return;
+    if (isNaN(netWt)) return false;
 
+    wizardState.weightsFrom = 'remaining';
+    wizardState.scaleRead = { gross: scaleWt };
     let used = (netWt + emptyWt) - scaleWt;
     if (used < 0) used = 0;
     if (used > netWt) used = netWt; // [ALEX FIX] Spoolman crashes if used > initial_weight
@@ -2338,38 +2378,27 @@ window.wizardCalcUsedWeight = () => {
     wizardState.usedAdd = null;
     // The row shows the figures just worked out.
     if (window.wizardRefreshSectionSummary) window.wizardRefreshSectionSummary('wiz-spool-weight-panel');
+    return true;
 };
 
+// Remaining, or Total Used, was given: a reading in Scale Gross counts no more, worked out or not.
 window.wizardCalcUsedFromRemaining = () => {
-    const remaining = parseFloat(document.getElementById('wiz-spool-remaining').value);
-    if (isNaN(remaining)) return;
+    if (isNaN(parseFloat(_wizBoxValue('wiz-spool-remaining')))) return;
     wizardState.weightsFrom = 'remaining';
-
-    const netWt = _wizNetWeight();
-    if (isNaN(netWt)) return;  // 24.K — no known net weight; don't assume 1kg
-
-    let used = netWt - remaining;
-    if (used < 0) used = 0;
-    if (used > netWt) used = netWt;
-
+    wizardState.scaleRead = null;
     wizardState.usedRead = null;      // PI2: a figure typed in Remaining is no reading
-    document.getElementById('wiz-spool-used').value = window.fmtGramsPrecise(used);
+    const netWt = _wizNetWeight();
+    if (!isNaN(netWt)) _wizUsedFromLeft(netWt);  // 24.K — no known net weight; don't assume 1kg
     document.getElementById('wiz-spool-scale').value = '';
     window.wizardRecheckScale();
 };
 
 window.wizardCalcRemainingFromUsed = () => {
-    const used = parseFloat(document.getElementById('wiz-spool-used').value);
-    if (isNaN(used)) return;
+    if (isNaN(parseFloat(_wizBoxValue('wiz-spool-used')))) return;
     wizardState.weightsFrom = 'used';
-
+    wizardState.scaleRead = null;
     const netWt = _wizNetWeight();
-    if (isNaN(netWt)) return;  // 24.K — no known net weight; don't assume 1kg
-
-    let remaining = netWt - used;
-    if (remaining < 0) remaining = 0;
-
-    document.getElementById('wiz-spool-remaining').value = window.fmtGramsPrecise(remaining);
+    if (!isNaN(netWt)) _wizLeftFromUsed(netWt);  // 24.K — no known net weight; don't assume 1kg
     document.getElementById('wiz-spool-scale').value = '';
     window.wizardRecheckScale();
 };
@@ -2414,8 +2443,8 @@ window.wizardOpenWeightEntry = () => {
     };
 
     // Tare: the spool's own empty weight, else the filament's (inherited).
-    let tare = num('wiz-spool-empty_weight');
-    if (tare === null) tare = num('wiz-fil-empty_weight');
+    const known = _wizTare();
+    const tare = isNaN(known) ? null : known;
     // Net (initial): spool override, else the filament net weight. May be unknown.
     const net = _wizNetWeight();
     const currentUsed = num('wiz-spool-used') || 0;
@@ -2465,8 +2494,10 @@ window.wizardOpenWeightEntry = () => {
             // Prusament total correction starts on keeping the grams left only after one.
             const readIsScale = (payload.mode === 'gross' || payload.mode === 'net') && !payload.tare_skipped;
             // Persist the tare the user entered/confirmed if the field was blank.
+            // A picked filament's own, left as it was, stays the filament's: the spool inherits it.
             const emptyEl = document.getElementById('wiz-spool-empty_weight');
             if (payload.empty_spool_weight != null &&
+                !(wizardState.mode === 'existing' && Number(payload.empty_spool_weight) === tare) &&
                 (emptyEl && emptyEl.value != null ? emptyEl.value : '').trim() === '') {
                 setVal('wiz-spool-empty_weight', window.fmtGramsPrecise(payload.empty_spool_weight));
                 // The tare the person gave is the spool's own, even in a box marked
@@ -2502,7 +2533,11 @@ window.wizardOpenWeightEntry = () => {
             }
             // Recompute remaining from the freshly-set net + used; clear the raw scale field.
             window.wizardCalcRemainingFromUsed();
-            if (payload.mode === 'gross' || payload.mode === 'net') wizardState.weightsFrom = 'remaining';
+            if (payload.mode === 'gross' || payload.mode === 'net') {
+                wizardState.weightsFrom = 'remaining';
+                wizardState.scaleRead = payload.mode === 'gross' && !payload.tare_skipped
+                    ? { gross: Number(payload.value) } : { net: Number(payload.value) };
+            }
             setVal('wiz-spool-scale', '');
             window.wizardRecheckScale();
             // The person's reading is their change (review round 1 of Group 66, R3-05): set by
@@ -2543,7 +2578,7 @@ window.wizardOpenWeightEntry = () => {
 window.WIZ_SCAN_STATE_KEYS = ['isDirty', 'changeSeq', 'lockedAfterSuccess', 'touchedExtras', 'touchedNative',
     'spoolPriceFrom', 'spoolEmptyWeightFrom', 'spoolEmptyWeightVendorId', 'filEmptyWeightFrom',
     'usedRead', 'usedAdd', 'pendingPlacement', 'selectedFilamentId', 'spoolRows', 'profileSuggestion',
-    'densityFilled', 'colorStandIn', 'weightsFrom'];
+    'densityFilled', 'colorStandIn', 'weightsFrom', 'scaleRead'];
 // What they can't (set by an open, a pick, a Save or a read), or what is put back
 // another way (typedSinceReset: the scanned box's own entry). A key that changes one of
 // these all the same is noted in window.wizardScanUntracked, which the scan tests read.
@@ -4722,6 +4757,7 @@ window.applyFilamentFieldsFromTemplate = (temp) => {
     // Group 54 review (R2-3): the template is the new filament, so a spool box that
     // follows the filament shows its empty weight now.
     window.wizardFollowFilament();
+    _wizRecountWeights(true);
     _wizMissingNoteCheck();      // a box the page filled (66.10's picture walk)
     // Found at Group 66.10's picture walk (older): the section summaries kept the figures
     // from before the fill (Physical Specs read "1.24 g/cm³" beside a Density box showing
@@ -5728,6 +5764,16 @@ window.wizardSettleCreatePlacements = (data, { host = null, onDone = null, pick 
 // one: a new one taken while it was out is another object, and keeps its own.
 function wizardSavedUsed(sent, addSent, readSent, totalSent, tareSent) {
     wizardState.usedShown = sent;
+    // The figures are the record's now, as when Edit Spool opens: + Add Printed Wt adds to what was
+    // sent, and a total typed next moves Remaining only. Worked out again from the reading before
+    // the Save, Total Used went out over what a print had charged since (Group 73).
+    if (!isNaN(parseFloat(sent))) wizardState.original_used_weight = parseFloat(sent);
+    if (_wizBoxValue('wiz-spool-used') === sent) {
+        const scale = document.getElementById('wiz-spool-scale');
+        if (scale && wizardState.scaleRead) scale.value = '';
+        wizardState.weightsFrom = 'used';
+        wizardState.scaleRead = null;
+    }
     // Review of Group 66.10 (E5): and the total's, the figure that Save's form showed.
     if (totalSent !== undefined) wizardState.totalShown = totalSent;
     // The check of the review's fixes ([8]): and an own empty weight's (null for one inherited).
@@ -6409,7 +6455,13 @@ const _wizardSubmitInner = async () => {
             }
             const anyOk = wizardState.spoolRows.some(r => r.status === 'ok');
             if (anyOk && wizardState.mode !== 'edit_spool') {
-                spool_overrides = wizardState.spoolRows.map(r => r.override || {});
+                // The grams left the person gave stand beside a total its QR brings too (Group 73).
+                const left = wizardState.weightsFrom === 'remaining' ? parseFloat(getVal('wiz-spool-remaining')) : NaN;
+                spool_overrides = wizardState.spoolRows.map((r) => {
+                    const own = r.override || {};
+                    if (isNaN(left) || own.initial_weight == null) return own;
+                    return Object.assign({}, own, { used_weight: Number(window.fmtGramsPrecise(Math.max(own.initial_weight - left, 0))) });
+                });
             }
         }
 
@@ -6685,9 +6737,8 @@ const _wizardSubmitInner = async () => {
             if (isWizardEdit && sameForm) {
                 const recentInput = document.getElementById('wiz-spool-recent-usage');
                 if (recentInput && recentInput.value) {
-                    recentInput.value = '';
-                    wizardState.original_used_weight = parseFloat(document.getElementById('wiz-spool-used').value) || 0;
-                    
+                    recentInput.value = '';       // its base moved in wizardSavedUsed
+
                     // Visual feedback flash (accounting for Bootstrap !important classes)
                     const remInput = document.getElementById('wiz-spool-remaining');
                     if (remInput) {

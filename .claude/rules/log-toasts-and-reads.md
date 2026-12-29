@@ -51,7 +51,7 @@ A list whose rows light under the mouse asks `window.fccMouseMoved(e)` (inv_core
 
 ## A change whose answer never came
 
-It may have landed, so it is never "failed" (Group 73's review: "Delete failed: Failed to fetch" was said of a spool that was gone). Its `catch` says `window.fccNoAnswer(whether, check)` (inv_core.js): "FCC didn't answer, so the page can't tell whether #42 was deleted. Close this and look for it before you try again." An answer that says no keeps its own words, and so does a 502 with `may_have_saved`.
+It may have landed, so it is never "failed" (Group 73's review: "Delete failed: Failed to fetch" was said of a spool that was gone). Its `catch` says `window.fccNoAnswer(whether, check, e)` (inv_core.js; `e`, what it caught: an error page is an answer that couldn't be read): "FCC didn't answer, so the page can't tell whether #42 was deleted. Close this and look for it before you try again." An answer that says no keeps its own words, and so does a 502 with `may_have_saved`.
 
 ## A display read says "couldn't read"
 

@@ -144,7 +144,7 @@
         match: { modal: 'wizardModal' },
         lines: [
             "Adds new spools, or edits a spool and its filament. A label scanned while a box has the keyboard isn't typed there: it goes on as a scan, and the box keeps what you had typed.",
-            'Step 1 picks the filament: Existing Filament (search yours, or 🔍 Advanced Search), New Manual Form, or Import Database. An import writes over what you typed in Step 2; for a filament you have, it picks that one and saves its blank details at once.',
+            'Step 1 picks the filament: Existing Filament (search yours, or 🔍 Advanced Search), New Manual Form, or Import Database. An import writes over Step 2; for a filament you have, it picks that one and saves its blank details and its Original Color at once.',
             'Step 2 is the filament\'s details: changing them changes the filament for every spool of it. Step 3 is the spools: how many, Location, weight (⚖️ Weigh from scale…) and price.',
             "A Location that is a dryer box with slots, or a printer, asks which slot or toolhead first. A place's label scanned into Location picks that place.",
             "CREATE INVENTORY (SAVE CHANGES when editing) saves. After a create the window stays open for the next batch, and 🖨️ #42 queues that new spool's label. With unsaved changes, Cancel, ✕, Esc, a click outside or starting over asks first.",
@@ -426,7 +426,7 @@
         match: { overlay: 'fcc-label-stop-question' },
         lines: [
             'Stop… on a print job being printed asks first, and names the labels its printer has already: they print either way (the one printing and the one sent after it).',
-            "Stop: keep them in the print queue stops the job once those are printed. The labels it doesn't print stay in the print queue, unticked: tick them to print them.",
+            "Stop: keep them in the print queue stops the job once those are printed. The labels it doesn't print stay in the print queue, unticked until you open that window again.",
             'Stop: take them off the print queue stops it the same way, and takes the labels it doesn\'t print off the print queue (copies queued by mistake, say).',
             'Don\'t stop (or Esc) lets the job print on.',
             'A job printing through Windows asks too: Cancel it in Windows\' print queue cancels it there, but Windows has probably sent its labels to the printer already, so they may all print. FCC then asks you whether it printed.',
@@ -685,7 +685,7 @@
             '🏷️ Label Printers: add the printer FCC prints labels on, and set up the Windows PC it is plugged into by the steps shown. 📍 Location label defaults (which labels print by default) and 🎨 Location badge colors apply as soon as you pick.',
             '🏷️ Filament Attributes: press Load report for the tags and how many filaments have each. Add a tag, or tick filaments and add or remove one on all of them. ✕ takes a tag off every filament and hides it; ↩ unhide offers it again.',
             "🔢 Restore Spoolman Field Order: 👀 Preview changes lists what would move on Spoolman's own pages, and only Apply writes it. ⬇ Export config saves FCC's settings in a file (without the Amazon lookup key); ⬆ Import settings… first shows what would change.",
-            "✕, Close, Esc or a click outside closes it without asking, and changes you didn't save are lost. A scan works as on the dashboard, with the keyboard in a box here too: the box keeps its text.",
+            "✕, Close, Esc or a click outside closes it without asking, and changes you didn't save are lost. A scan works as on the dashboard, with the keyboard in a box or on a list here too: it keeps what it had.",
         ],
         sections: [{
             title: '🏷️ Filament Attributes, once the report is loaded',
@@ -772,7 +772,7 @@
             'A click on a spool, or its 📥, does what scanning its label does: it goes in your scan buffer (with Eject mode on, it is ejected instead), and the panel stays open for the next one. During an audit it counts as found, with no label read.',
             "On a spool's card: 🔍 opens it, ✏️ edits it, 🖨️ queues its label (or prints it at once, as ⚙️ Settings says), ⚖️ weighs it, 📍 opens its place (for one loaded from a box, that box), and the ✏️ beside 📍 moves it. ✅: its label is confirmed printed.",
             'A click on a filament opens it. ⚠️ Low stock lists the filaments running low or out. Refresh 🔄 searches again, ❌ clears the color, and Reset 🗑️ clears the text and every filter.',
-            'Scans work as on the dashboard, with the keyboard in one of its boxes too: the label goes on as a scan, and the box keeps what you typed.',
+            'Scans work as on the dashboard, with the keyboard in a box or on a list here too: it keeps what it had.',
             '✕, Esc or a click beside the panel closes it, and so does opening, editing or moving something from it; ⚖️ and ⚠️ Low stock open over it. Your search is still there when you open it again.',
         ],
         sections: [{

@@ -83,8 +83,10 @@ window.fccHearFirst = (type, fn) => (typeof window.addEventListener === 'functio
 
 // A change whose answer never came, or couldn't be read, may have landed: never "failed", which a
 // delete whose answer was lost said of a spool that was gone (Group 73's review). `whether`:
-// "#42 was deleted"; `check`, a sentence: how to find out.
-window.fccNoAnswer = (whether, check) => `FCC didn't answer, so the page can't tell whether ${whether}. ${check}`;
+// "#42 was deleted"; `check`, a sentence: how to find out; `e`: what its catch caught (an error
+// page is an answer, and no JSON).
+window.fccNoAnswer = (whether, check, e) => (e instanceof SyntaxError ? "FCC's answer couldn't be read" : "FCC didn't answer")
+    + `, so the page can't tell whether ${whether}. ${check}`;
 
 // --- SCAN-IN-FLIGHT (the one canonical definition) ---
 // "Is a barcode scanner mid-payload right now?" A scanner types its payload as
@@ -358,6 +360,7 @@ window.armedClick = armedClick;
     let last = null;      // the last primary press: { at, x, y, slop, first: the one whose double click it ends }
     let shield = null;    // the press whose double click's second press reaches nothing
     let eating = 0;
+    let pressed = false;  // no key since the last press
     const isSecond = (first, e, now) => !!first && typeof e.clientX === 'number'
         && now - first.at < QUESTION_ARM_MS
         && Math.abs(e.clientX - first.x) <= first.slop && Math.abs(e.clientY - first.y) <= first.slop;
@@ -377,6 +380,7 @@ window.armedClick = armedClick;
         }
         const first = isSecond(last, e, now) ? last : null;
         last = { at: now, x: e.clientX, y: e.clientY, slop: e.pointerType === 'mouse' ? 16 : 40, first };
+        pressed = true;
     });
     ['mousedown', 'pointerup', 'mouseup', 'click', 'dblclick'].forEach((type) => {
         window.fccHearFirst(type, (e) => {
@@ -403,21 +407,17 @@ window.armedClick = armedClick;
         if (e && e.detail) window.fccShieldNextPress();
         return fn();
     };
-    // A window that goes while a press's click is being handled shields that press by itself: a
-    // mountOverlay (its cleanup calls fccClosedByPress), Bootstrap's windows and panels, a
-    // SweetAlert2 button. One that goes later, once FCC has answered, calls fccShieldNextPress.
-    // Group 73's review: of 35 windows 23 had a ✕, Close or Cancel that let the second press
-    // through (Print Reviews' Close started an audit, Edit Manufacturer's Cancel put Eject mode on).
-    let clicking = false;
-    window.fccClosedByPress = () => { if (clicking) window.fccShieldNextPress(); };
-    // A busy page's timer comes late: a click on a window's words, then an Enter on its Done,
-    // shielded the words' click. A key pressed since is what closes the window.
-    window.fccHearFirst('keydown', (e) => { if (e.isTrusted) clicking = false; });
+    // A window that goes after a press shields that press by itself, while its click is handled or
+    // once FCC has answered: a mountOverlay (its cleanup calls fccClosedByPress), Bootstrap's
+    // windows and panels, a SweetAlert2 button. Group 73's review: of 35 windows 23 had a ✕, Close
+    // or Cancel that let the second press through (Print Reviews' Close started an audit, Edit
+    // Manufacturer's Cancel put Eject mode on), and so did a Save FCC answered in under 700 ms.
+    // With a key pressed since, the key is what closes it: a click on a window's words, then an
+    // Escape, shields nothing.
+    window.fccClosedByPress = () => { if (pressed) window.fccShieldNextPress(); };
+    window.fccHearFirst('keydown', (e) => { if (e.isTrusted) pressed = false; });
     window.fccHearFirst('click', (e) => {
-        if (!e.detail) return;             // a key's click
-        clicking = true;
-        setTimeout(() => { clicking = false; }, 0);
-        if (e.target && e.target.closest && e.target.closest('.swal2-actions button, .swal2-close')) window.fccShieldNextPress();
+        if (e.detail && e.target && e.target.closest && e.target.closest('.swal2-actions button, .swal2-close')) window.fccShieldNextPress();
     });
     ['hide.bs.modal', 'hide.bs.offcanvas'].forEach((type) => document.addEventListener(type, window.fccClosedByPress));
 })();
@@ -1554,7 +1554,7 @@ window.askMoveConfirm = (answer, ctx = {}) => {
 //                         pace, else 'keyboard' (the default path's rule), and the
 //                         snapshot above (undefined without one).
 //   keep(txt, el)      -> (66.4) optional: true lets the Enter reach the box with
-//                         the text in it (a web address in a box that takes one).
+//                         the text alone in it (a web address in a box that takes one).
 //   restoreEvent       -> (66.4) default true: the put-back text tells the box's
 //                         listeners with an `input` (the location editor's rely on
 //                         it); false for a caller that puts its state back itself.
@@ -1668,6 +1668,13 @@ const installFieldScanCapture = ({ match, isScanPayload, onScan, labels = false,
         if (onScan) onScan(text, el, { source, snapshot: first.snap });
         else if (window.processScan) window.processScan(text, source);
     };
+    // A web address a box keeps goes in place of what the box had: scanned behind another one, the
+    // two were saved as one (Group 73's review).
+    const takeInstead = (el, text) => {
+        if (el.value === text) return;
+        el.value = text;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+    };
     document.addEventListener('keydown', (e) => {
         const el = e.target;
         if (!el || !match(el)) return;
@@ -1698,13 +1705,14 @@ const installFieldScanCapture = ({ match, isScanPayload, onScan, labels = false,
                 if (k < 0 && keys && !looksScanned) k = digitsFrom(keys, now);
                 if (k >= 0) {
                     // A box that takes this text keeps it, its Enter and all (66.4).
-                    if (keep && keep(keys.slice(k).map((x) => x.k).join(''), el)) return;
+                    const text = keys.slice(k).map((x) => x.k).join('');
+                    if (keep && keep(text, el)) { takeInstead(el, text); return; }
                     sendFrom(e, el, keys, k, now);
                     return;
                 }
             }
             if (!looksScanned) return;   // a real entry — let the field's own handler run
-            if (keep && keep(payload, el)) return;
+            if (keep && keep(payload, el)) { takeInstead(el, payload); return; }
             e.preventDefault();
             e.stopImmediatePropagation();
             stampScanEnter(now);
@@ -2160,9 +2168,10 @@ window.looksLikeScanPayload = (txt) =>
 // Backlog's; shared since Group 70d.1, when the print queue window's Printer and Look took
 // it too). `root`: the window; `names`: {selectId: the name its toast says}; `read(sel)`:
 // what a change of `sel` does, run once the keys that made it are judged a person's (a
-// change they made is stopped before the window's own change handlers until then). The
+// change they made is stopped before the window's own change handlers until then); without
+// one, those handlers hear it then (Group 73). The
 // rules are the Backlog's, word for word (inv_backlog.js says why each is so).
-window.fccGuardDropdowns = (root, names, read) => {
+window.fccGuardDropdowns = (root, names, read = (sel) => sel.dispatchEvent(new Event('change', { bubbles: true }))) => {
     if (!root || root._fccSelectGuard || !names || typeof read !== 'function') return;
     root._fccSelectGuard = true;
     const RESET_MS = 2000;
@@ -2247,6 +2256,7 @@ window.fccGuardDropdowns = (root, names, read) => {
         }
         if (e.key.length !== 1) return;
         if (!ongoing) {
+            run = null;
             readNow();                         // an earlier run's change, past its 2 s
             run = { el: sel, keys: [], scan: false };
         }

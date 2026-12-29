@@ -111,6 +111,10 @@ console.log("🚀 Loaded Module: CONFIG");
             match: (el) => !!el && el.tagName === 'INPUT' && ['text', 'number'].includes(el.type)
                 && !!el.closest && !!el.closest('#configModal') && !el.closest('#config-label-printers'),
         });
+        // Its dropdowns take no letter as type-ahead, so a scan never picks a choice (text_size.js's rule).
+        document.getElementById('configModal').addEventListener('keydown', (e) => {
+            if (e.target.tagName === 'SELECT' && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) e.preventDefault();
+        });
     };
 
     window.openConfigModal = () => {

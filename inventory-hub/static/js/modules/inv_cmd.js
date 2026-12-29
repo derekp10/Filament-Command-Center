@@ -3109,12 +3109,15 @@ window.promptPrusamentMatched = (res) => {
     const close = () => { try { handle.cleanup(); } catch (_) { /* noop */ } };
     // It gives way to a window a scan opens, which would lie under it, and to the slot picker
     // a box's label opens (slot_picker.js), as 🧺 Loose spools does: the wizard for a new
-    // Prusament spool opened behind it, and nothing seemed to happen (Group 73).
+    // Prusament spool opened behind it, and nothing seemed to happen (Group 73). Only to a scan
+    // read since: the spool window of the scan before it, slow to come, leaves its questions up.
+    const openedAt = Date.now();
     const giveWay = () => {
-        ['show.bs.modal', 'show.bs.offcanvas'].forEach((type) => document.removeEventListener(type, giveWay));
+        ['show.bs.modal', 'show.bs.offcanvas'].forEach((type) => document.removeEventListener(type, toAScans));
         if (ov.isConnected) close();
     };
-    ['show.bs.modal', 'show.bs.offcanvas'].forEach((type) => document.addEventListener(type, giveWay));
+    const toAScans = () => { if (!ov.isConnected || state.lastScanEnterAt > openedAt) giveWay(); };
+    ['show.bs.modal', 'show.bs.offcanvas'].forEach((type) => document.addEventListener(type, toAScans));
     ov.fccGiveWay = giveWay;
     // Review of Group 66.10 (E3, older than 66.10): a press that closes this window, or
     // takes a section away from under the pointer, shields the next press, so the second

@@ -37,6 +37,10 @@ const SearchEngine = {
                 });
             }
 
+            if (window.fccGuardDropdowns) window.fccGuardDropdowns(document.getElementById('offcanvasSearch'), {
+                'global-search-material': 'Material', 'global-search-deployed': 'Deployed', 'global-search-sort': 'Sort',
+            });
+
             // Search Type Toggle. In select mode the panel's words follow the type
             // (Group 66.8: they said "spool" with Filaments checked).
             document.querySelectorAll('input[name="global-search-type"]').forEach(radio => {

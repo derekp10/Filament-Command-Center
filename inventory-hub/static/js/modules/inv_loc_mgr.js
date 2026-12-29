@@ -2714,8 +2714,7 @@ window.saveLocation = () => {
         body: JSON.stringify({ old_id: document.getElementById('edit-original-id').value, new_data })
     })
         .then(async r => {
-            let body = {};
-            try { body = await r.json(); } catch (_) { /* non-JSON */ }
+            const body = (await r.json()) || {};      // an error page: the catch below
             if (!r.ok || body.success === false) {
                 // Keep the modal open so the user can correct the parent/id.
                 const msg = body.error || `Save failed (HTTP ${r.status})`;
@@ -2733,7 +2732,7 @@ window.saveLocation = () => {
         })
         .catch(e => {
             console.error(e);
-            const msg = window.fccNoAnswer(`${new_data.LocationID} was saved`, 'Look in the Location List before you save it again.');
+            const msg = window.fccNoAnswer(`${new_data.LocationID} was saved`, 'Look in the Location List before you save it again.', e);
             if (typeof showToast === 'function') showToast(msg, 'error', 7000); else alert(msg);
         })
         .finally(() => { _locSaveInFlight = false; });
@@ -3322,8 +3321,7 @@ window.deleteLoc = (id) => {
     const req = _deleteLocRequest(id);
     const run = (url) => fetch(url, { method: 'DELETE' })
         .then(async (r) => {
-            let body = {};
-            try { body = await r.json(); } catch (_) { /* non-JSON */ }
+            const body = (await r.json()) || {};      // an error page: the catch below
             // Group 41.3: a toolhead whose printer is printing asks first (the
             // shared confirm), then retries with the flag; it used to be
             // toasted as an error with no way to go on.
@@ -3345,7 +3343,7 @@ window.deleteLoc = (id) => {
         })
         .catch((e) => {
             console.error(e);
-            if (typeof showToast === 'function') showToast(window.fccNoAnswer(`${id} was deleted`, 'The Location List shows what FCC has.'), 'error', 7000);
+            if (typeof showToast === 'function') showToast(window.fccNoAnswer(`${id} was deleted`, 'Open the Location List again in a moment to see.', e), 'error', 7000);
         })
         .then(fetchLocations);
     return _deletePromptFor(id, req).then((prompt) => requestConfirmation(prompt, () => run(req.url)));

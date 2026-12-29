@@ -22,8 +22,9 @@
     // Mirrors config_schema.SECRET_SENTINEL. GET returns this (not the plaintext)
     // for a set secret; sending it back on save means "leave unchanged".
     const SECRET_SENTINEL = '__secret_set__';
+    const SECRET_IS_SET = '•••••••• (set — blank keeps it)';
     // A save whose answer never came may have landed: the page says it can't tell.
-    const NO_ANSWER = "FCC didn't answer, so the page can't tell whether that was saved. Open ⚙️ Settings again to see what it has.";
+    const _noAnswer = (e) => window.fccNoAnswer('that was saved', 'Open ⚙️ Settings again to see what it has.', e);
 
     function readClient(key, fallback) {
         try {
@@ -71,7 +72,7 @@
                 <input class="form-control form-control-sm cfgset-input bg-dark text-white border-secondary"
                        type="text" ${data} value="" autocapitalize="off" autocorrect="off" spellcheck="false"
                        style="max-width:200px; -webkit-text-security:disc;"
-                       placeholder="${isSet ? '•••••••• (set — blank keeps it)' : '(not set)'}">
+                       placeholder="${isSet ? SECRET_IS_SET : '(not set)'}">
                 <button type="button" class="btn btn-sm btn-outline-secondary cfgset-eye" tabindex="-1" title="Show / hide">👁</button>
             </div>`;
         }
@@ -139,7 +140,8 @@
             if (el.dataset.type !== 'secret') el.dataset.initial = String(el.dataset.type === 'bool' ? el.checked : el.value);
         });
         const saveBtn = document.getElementById('cfgset-save');
-        if (saveBtn) saveBtn.addEventListener('click', save);
+        // A double click's second press found nothing left to save, and said so beside "Settings saved".
+        if (saveBtn) saveBtn.addEventListener('click', window.fccClosingClick ? window.fccClosingClick(save) : () => save());
         host.querySelectorAll('.cfgset-eye').forEach((btn) => {
             btn.addEventListener('click', () => {
                 const inp = btn.parentElement.querySelector('.cfgset-input');
@@ -159,7 +161,7 @@
         const btn = document.getElementById('cfgset-save');
         const serverValues = {};
         let reservedHit = false;
-        const sentFrom = [];
+        const sentFrom = [], secrets = [];
         let clientAttempted = false, clientFailed = false;
         host.querySelectorAll('.cfgset-input').forEach((el) => {
             const key = el.dataset.key;
@@ -170,7 +172,7 @@
                 // Guard the (implausible) case where the user literally types the
                 // internal sentinel string.
                 if (el.value === SECRET_SENTINEL) { reservedHit = true; return; }
-                if (el.value !== '') serverValues[key] = el.value;
+                if (el.value !== '') { serverValues[key] = el.value; secrets.push(el); }
                 return;
             }
             const val = (type === 'bool') ? el.checked : el.value;
@@ -206,6 +208,7 @@
             })).json();
             if (d && d.ok) {
                 sentFrom.forEach(([el, val]) => { el.dataset.initial = val; });
+                secrets.forEach((el) => { el.value = ''; el.placeholder = SECRET_IS_SET; });
                 const serverSaved = Array.isArray(d.saved) ? d.saved.length : 0;
                 if (clientFailed) {
                     // server part (if any) succeeded, but the browser refused to
@@ -214,9 +217,9 @@
                     if (statusEl) { statusEl.style.color = '#ffcc66'; statusEl.textContent = m; }
                     if (window.showToast) window.showToast(m, 'warning', 7000);
                 } else if (serverSaved === 0 && !clientAttempted) {
-                    // genuine no-op (e.g. only the secret sentinel, or nothing changed)
-                    if (statusEl) { statusEl.style.color = 'rgba(255,255,255,0.6)'; statusEl.textContent = 'No changes'; }
-                    if (window.showToast) window.showToast('No changes to save', 'info', 3000);
+                    // Nothing was changed, or only a choice of This Browser's, saved as it was picked.
+                    if (statusEl) { statusEl.style.color = 'rgba(255,255,255,0.6)'; statusEl.textContent = 'Nothing left to save'; }
+                    if (window.showToast) window.showToast('Nothing left to save', 'info', 3000);
                 } else {
                     if (statusEl) { statusEl.style.color = '#7CFC00'; statusEl.textContent = '✓ Saved'; }
                     if (window.showToast) window.showToast('Settings saved', 'success', 4000);
@@ -226,9 +229,11 @@
                 if (statusEl) { statusEl.style.color = '#ff6b6b'; statusEl.textContent = msg; }
                 if (window.showToast) window.showToast(msg, 'error', 7000);
             }
-        } catch (_) {
-            // No answer: the save may have landed (Group 73: it said "Failed to fetch").
-            const msg = NO_ANSWER;
+        } catch (e) {
+            // No answer: the save may have landed (Group 73: it said "Failed to fetch"), so what FCC has
+            // isn't known: the next Save sends these, the values they had before included.
+            sentFrom.forEach(([el]) => { delete el.dataset.initial; });
+            const msg = _noAnswer(e);
             if (statusEl) { statusEl.style.color = '#ff6b6b'; statusEl.textContent = msg; }
             if (window.showToast) window.showToast(msg, 'error', 7000);
         } finally {
@@ -237,10 +242,15 @@
     }
 
     let _settingsAsk = 0;      // the newest read draws: an older opening's answer put a typed value back
-    window.renderConfigSettings = async function () {
+    // `keepTyped`: what was typed and not saved is typed in again (an import reads the settings again).
+    window.renderConfigSettings = async function ({ keepTyped = false } = {}) {
         const host = document.getElementById(HOST_ID);
         if (!host) return;
         const ask = ++_settingsAsk;
+        const shown = (el) => (el.dataset.type === 'bool' ? el.checked : el.value);
+        const typed = !keepTyped ? [] : Array.from(host.querySelectorAll('.cfgset-input'))
+            .filter((el) => String(shown(el)) !== (el.dataset.type === 'secret' ? '' : el.dataset.initial))
+            .map((el) => [el.id, shown(el)]);
         host.innerHTML = `<div class="text-info small"><span class="spinner-border spinner-border-sm me-2"></span>Loading settings…</div>`;
         const { body: d, why } = await window.fccRead('/api/config', "the settings can't be shown");
         if (ask !== _settingsAsk) return;
@@ -250,6 +260,10 @@
             return;
         }
         render(d.schema, d.values || {});
+        typed.forEach(([id, value]) => {
+            const el = document.getElementById(id);
+            if (el) el[el.dataset.type === 'bool' ? 'checked' : 'value'] = value;
+        });
     };
 
     // ---- L18 Phase 3: printer_map (toolhead) editor ----
@@ -492,9 +506,8 @@
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body),
         });
-        let d = {};
-        try { d = await r.json(); } catch (_) { /* non-JSON error page */ }
-        return { ok: !!(r.ok && d.ok), msg: (d && d.error) ? d.error : `Save failed (HTTP ${r.status})`,
+        const d = (await r.json()) || {};       // an error page: the callers' catch
+        return { ok: !!(r.ok && d.ok), msg: d.error || `Save failed (HTTP ${r.status})`,
                  sent: { ip, key: keyRaw } };
     }
 
@@ -548,9 +561,10 @@
                 if (statusEl) { statusEl.style.color = '#ff6b6b'; statusEl.textContent = res.msg; }
                 if (window.showToast) window.showToast(res.msg, 'error', 8000);
             }
-        } catch (_) {
+        } catch (e) {
             if (statusEl) { statusEl.style.color = '#ff6b6b'; statusEl.textContent = 'No answer'; }
-            if (window.showToast) window.showToast(NO_ANSWER, 'error', 7000);
+            if (window.showToast) window.showToast(_noAnswer(e), 'error', 7000);
+            pmAnnounceChange();         // it may have landed: what shows the printers reads them again
         } finally {
             if (btn) btn.disabled = false;
         }
@@ -652,9 +666,10 @@
                 if (window.showToast) window.showToast(msg, 'error', 8000);  // long: block messages matter
                 if (credSaved) pmAnnounceChange();  // the connections above did save
             }
-        } catch (_) {
+        } catch (e) {
             if (statusEl) { statusEl.style.color = '#ff6b6b'; statusEl.textContent = 'No answer'; }
-            if (window.showToast) window.showToast(NO_ANSWER, 'error', 7000);
+            if (window.showToast) window.showToast(_noAnswer(e), 'error', 7000);
+            pmAnnounceChange();         // it may have landed: what shows the printers reads them again
         } finally {
             if (btn) btn.disabled = false;
         }
@@ -662,11 +677,14 @@
 
     // opts.focusMissing (after a toolhead save): point the user at the first
     // printer still lacking a connection — typically the one just added.
+    let _mapAsk = 0;           // the newest read draws, as General's
     window.renderPrinterMap = async function (opts) {
         const host = document.getElementById(PM_HOST_ID);
         if (!host) return;
+        const ask = ++_mapAsk;
         host.innerHTML = `<div class="text-info small"><span class="spinner-border spinner-border-sm me-2"></span>Loading toolheads…</div>`;
         const { body: d, why } = await window.fccRead('/api/printer_map', "the toolheads can't be listed");
+        if (ask !== _mapAsk) return;
         if (why) {
             host.innerHTML = `<div class="alert alert-danger py-2 mb-0">${_esc(why)}</div>`;
             return;
@@ -764,14 +782,15 @@
                 handle.cleanup();
                 if (r.ok && res.ok) {
                     if (window.showToast) window.showToast(`Imported ${(res.saved || []).length} setting(s)`, 'success', 4000);
-                    if (window.renderConfigSettings) window.renderConfigSettings();  // refresh the cards
+                    // Refresh the cards; what was typed there and not saved yet stays (Group 73).
+                    if (window.renderConfigSettings) window.renderConfigSettings({ keepTyped: true });
                 } else if (window.showToast) {
                     window.showToast(res.error || 'Import failed', 'error', 8000);
                 }
             } catch (e) {
                 shield();
                 handle.cleanup();
-                if (window.showToast) window.showToast(NO_ANSWER, 'error', 7000);
+                if (window.showToast) window.showToast(_noAnswer(e), 'error', 7000);
             }
         }));
     }

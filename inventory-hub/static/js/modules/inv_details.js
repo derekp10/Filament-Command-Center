@@ -766,19 +766,96 @@ document.addEventListener('inventory:sync-pulse', () => {
     }
 });
 
+// --- THE POPUPS OVER A WINDOW (Group 73) ---
+// A window's ✏️ opens its popup once FCC has read what it lists: by then the window may be closed, or
+// show another record, and nothing opens. Drawn in the closed window the popup was out of sight, and
+// still held the scans. Returns gone(): whether the window that showed `id` at the press does no more.
+const _windowShows = (modalId, idElement, id) => {
+    const win = document.getElementById(modalId);
+    const shown = document.getElementById(idElement);
+    return !!win && win.classList.contains('show') && (!shown || String(shown.innerText).trim() === String(id));
+};
+const _windowGone = (...which) => {
+    const was = _windowShows(...which);
+    return () => was && !_windowShows(...which);
+};
+
+// A scan answers no popup: with the keyboard on its button the scan's Enter pressed it (a label
+// scanned over "Swatch Printed?" saved the line it opened on), and in a box the label was typed in.
+// SweetAlert2 stops the popup's keys, so the popup is marked for the scan path, which it holds; a
+// line of its own says so. `boxes`: the ids of its boxes. Returns the release.
+const _popupBoxes = new Set();
+let _popupCapture = false;
+const _popupHoldsScans = (popup, title, { hint, cancel, boxes }) => {
+    popup.setAttribute('data-fcc-scan-keys', '');
+    boxes.forEach((id) => _popupBoxes.add(id));
+    if (!_popupCapture && window.installFieldScanCapture) {
+        _popupCapture = true;
+        window.installFieldScanCapture({ labels: true, match: (el) => _popupBoxes.has(el.id) });
+    }
+    if (!window.fccHoldScans) return () => {};
+    const line = document.createElement('div');
+    line.className = 'small mt-2 text-warning text-start';
+    line.setAttribute('role', 'status');
+    (popup.querySelector('.swal2-html-container') || popup).appendChild(line);
+    return window.fccHoldScans({ title, element: popup, hint, cancel, flash: (msg) => { line.textContent = msg; } });
+};
+
+// Saves the one field a popup of the filament window changed (`field`: its name there). The
+// record's other extras go along, as read just before. `saved()`: once it is.
+const _saveFilamentField = (filamentId, key, value, field, saved) => {
+    const failed = (title, text) => Swal.fire({
+        target: _windowShows('filamentModal', 'fil-detail-id', filamentId) ? document.getElementById('filamentModal') : document.body,
+        icon: 'error', title, text, background: '#1e1e1e', color: '#fff',
+    });
+    let sent = false;
+    return fetch(`/api/filaments/${filamentId}`)
+        .then(r => r.json())
+        .then(res => {
+            const merged = { ...((res && res.data && res.data.extra) || {}), [key]: value };
+            sent = true;
+            return fetch('/api/update_filament', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ id: filamentId, data: { extra: merged } }),
+            }).then(r => r.json());
+        })
+        .then(saveRes => {
+            if (!saveRes || !saveRes.success) {
+                // The review of Group 67 (B4): a lost answer may have landed.
+                failed(saveRes && saveRes.may_have_saved ? "Couldn't tell whether it saved" : 'Save failed',
+                    (saveRes && saveRes.msg) || 'Spoolman rejected the update');
+                return;
+            }
+            saved();
+            // A clear Spoolman didn't take (the server says which).
+            if (saveRes.warning && typeof showToast === 'function') showToast(saveRes.warning, 'warning', 7000);
+            openFilamentDetails(filamentId, true);
+        })
+        .catch((e) => {
+            console.error(e);
+            if (sent) failed("Couldn't tell whether it saved", window.fccNoAnswer(`${field} was saved`, 'Open this filament again to see.', e));
+            else failed('Nothing was saved', `Couldn't read filament #${filamentId}. Try again in a moment.`);
+        });
+};
+
 // --- SLICER PROFILE EDIT (Filament Details Modal Pencil) ---
 // Opens a Swal-style picker over the filament details modal so users can
 // change the slicer_profile without leaving the fact-card view. Stacks
 // inside #filamentModal via Swal `target` (same trick promptEditLocation
-// uses for spoolModal). Sends a fully-merged extras dict to /api/update_filament
-// so siblings (nozzle_temp_max, sheet_link, filament_attributes, etc.) are
-// preserved — Spoolman replaces the whole `extra` dict on PATCH.
+// uses for spoolModal).
+let _slicerAsk = 0;      // the newest press opens it
 window.promptEditSlicerProfile = (filamentId, currentProfile) => {
     const escHtml = (s) => String(s == null ? '' : s)
         .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const ask = ++_slicerAsk;
+    const gone = _windowGone('filamentModal', 'fil-detail-id', filamentId);
+    let letScansGo = () => {};
     fetch('/api/external/fields')
         .then(r => r.json())
+        .catch(() => null)
         .then(d => {
+            if (ask !== _slicerAsk || gone()) return;
             if (!d || !d.success) {
                 Swal.fire({
                     target: document.getElementById('filamentModal') || document.body,
@@ -830,6 +907,10 @@ window.promptEditSlicerProfile = (filamentId, currentProfile) => {
                     const hidden = popup.querySelector('#swal-slicer-value');
                     const newInp = popup.querySelector('#swal-slicer-new');
                     const list   = popup.querySelector('#swal-slicer-list');
+                    letScansGo = _popupHoldsScans(popup, 'Change Slicer Profile', {
+                        hint: 'Pick the profile and press Save, or press Cancel and then scan',
+                        cancel: () => Swal.close(), boxes: ['swal-slicer-search', 'swal-slicer-new'],
+                    });
                     if (search) search.focus();
 
                     if (list) {
@@ -851,14 +932,17 @@ window.promptEditSlicerProfile = (filamentId, currentProfile) => {
                         });
                     }
                     if (newInp && list) {
+                        // A new name stands in for the pick; taken out again, the pick is back (a label
+                        // scanned there left nothing picked, and Save took the profile off).
                         newInp.addEventListener('input', () => {
-                            if (newInp.value.trim()) {
-                                hidden.value = '';
-                                list.querySelectorAll('.swal-slicer-item').forEach(o => { o.style.background = 'transparent'; });
-                            }
+                            const typed = newInp.value.trim();
+                            list.querySelectorAll('.swal-slicer-item').forEach(o => {
+                                o.style.background = !typed && o.dataset.id === hidden.value ? '#444' : 'transparent';
+                            });
                         });
                     }
                 },
+                willClose: () => letScansGo(),
                 preConfirm: () => {
                     const popup = Swal.getPopup();
                     const newVal = (popup.querySelector('#swal-slicer-new')?.value || '').trim();
@@ -869,65 +953,25 @@ window.promptEditSlicerProfile = (filamentId, currentProfile) => {
                 if (!result.isConfirmed) return;
                 const { value: newProfile, isNew } = result.value;
                 if (newProfile === currentProfile) return;
-
-                fetch(`/api/filaments/${filamentId}`)
-                    .then(r => r.json())
-                    .then(res => {
-                        const filament = res && res.data ? res.data : null;
-                        const merged = { ...((filament && filament.extra) || {}) };
-                        if (newProfile) merged.slicer_profile = `"${newProfile}"`;
-                        // (none): the clear sentinel. A deleted key is KEPT (the
-                        // server merges against the live record), so "(none)"
-                        // used to change nothing (2026-10-21).
-                        else merged.slicer_profile = window.FCC_DELETE_EXTRA;
-                        return fetch('/api/update_filament', {
+                // (none): the clear sentinel. A key left out is KEPT (the server merges
+                // against the live record), so "(none)" used to change nothing (2026-10-21).
+                _saveFilamentField(filamentId, 'slicer_profile', newProfile ? `"${newProfile}"` : window.FCC_DELETE_EXTRA, 'Slicer Profile', () => {
+                    if (isNew && newProfile) {
+                        fetch('/api/external/fields/add_choice', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ id: filamentId, data: { extra: merged } }),
-                        }).then(r => r.json());
-                    })
-                    .then(saveRes => {
-                        if (!saveRes || !saveRes.success) {
-                            Swal.fire({
-                                target: document.getElementById('filamentModal') || document.body,
-                                icon: 'error',
-                                // The review of Group 67 (B4): a lost answer may have landed.
-                                title: saveRes && saveRes.may_have_saved ? "Couldn't tell whether it saved" : 'Save failed',
-                                text: (saveRes && saveRes.msg) || 'Spoolman rejected the update',
-                                background: '#1e1e1e', color: '#fff',
-                            });
-                            return;
-                        }
-                        if (isNew && newProfile) {
-                            fetch('/api/external/fields/add_choice', {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({ entity_type: 'filament', key: 'slicer_profile', new_choice: newProfile }),
-                            }).catch(() => {});
-                        }
-                        if (typeof showToast === 'function') {
-                            showToast('Slicer profile updated', 'success', 4000);
-                            // A clear Spoolman didn't take (the server says which).
-                            if (saveRes.warning) showToast(saveRes.warning, 'warning', 7000);
-                        }
-                        openFilamentDetails(filamentId, true);
-                    })
-                    .catch(err => {
-                        Swal.fire({
-                            target: document.getElementById('filamentModal') || document.body,
-                            icon: 'error',
-                            title: 'Save failed',
-                            text: (err && err.message) || 'Network error',
-                            background: '#1e1e1e', color: '#fff',
-                        });
-                    });
+                            body: JSON.stringify({ entity_type: 'filament', key: 'slicer_profile', new_choice: newProfile }),
+                        }).catch(() => {});
+                    }
+                    if (typeof showToast === 'function') showToast('Slicer profile updated', 'success', 4000);
+                });
             });
         });
 };
 
 // L17 — inline editor for the filament's "Swatch Printed" (sample_printed)
 // status. Mirrors promptEditSlicerProfile: a Swal targeted at the filament
-// modal, a sibling-preserving extras merge, then POST /api/update_filament.
+// modal, saved by _saveFilamentField.
 // The scan pipeline only ever SETS sample_printed=true (on a FIL: label
 // confirm, app.py); this Details-modal toggle is the only surface that can
 // set it to false or clear it to "unknown" independently of a scan.
@@ -950,6 +994,7 @@ window.promptEditSampleStatus = (filamentId, currentValue) => {
     `).join('');
 
     let docKeyHandler = null;  // document-level arrow-nav handler; removed on close
+    let letScansGo = () => {};
 
     Swal.fire({
         target: document.getElementById('filamentModal') || document.body,
@@ -976,6 +1021,9 @@ window.promptEditSampleStatus = (filamentId, currentValue) => {
             const hidden = popup.querySelector('#swal-sample-value');
             const list = popup.querySelector('#swal-sample-list');
             const items = list ? Array.from(list.querySelectorAll('.swal-sample-item')) : [];
+            letScansGo = _popupHoldsScans(popup, 'Swatch Printed?', {
+                hint: 'Pick one and press Save, or press Cancel and then scan', cancel: () => Swal.close(), boxes: [],
+            });
             let idx = Math.max(0, items.findIndex(el => el.dataset.id === cur));
             const paint = () => {
                 items.forEach((el, i) => { el.style.background = (i === idx) ? '#444' : 'transparent'; });
@@ -986,7 +1034,7 @@ window.promptEditSampleStatus = (filamentId, currentValue) => {
             // Keyboard nav (CLAUDE.md idiom): ↑/↓ move the highlight; Enter saves and
             // Escape cancels via Swal's own handlers. Listen on document, not the
             // popup — Swal parks focus outside our list, so a popup-scoped listener
-            // never receives the keydown. Removed in didClose.
+            // never receives the keydown. Removed in willClose.
             docKeyHandler = (e) => {
                 if (!items.length) return;
                 if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -1001,7 +1049,8 @@ window.promptEditSampleStatus = (filamentId, currentValue) => {
             };
             document.addEventListener('keydown', docKeyHandler, true);
         },
-        didClose: () => {
+        willClose: () => {
+            letScansGo();
             if (docKeyHandler) document.removeEventListener('keydown', docKeyHandler, true);
         },
         preConfirm: () => {
@@ -1013,53 +1062,14 @@ window.promptEditSampleStatus = (filamentId, currentValue) => {
         const choice = result.value;                  // 'true' | 'false' | ''
         if (choice === (currentValue || '')) return;  // unchanged → no-op
 
-        fetch(`/api/filaments/${filamentId}`)
-            .then(r => r.json())
-            .then(res => {
-                const filament = res && res.data ? res.data : null;
-                const merged = { ...((filament && filament.extra) || {}) };
-                // Send a raw JS boolean — spoolman_api.update_filament normalizes
-                // bools to the stored "true"/"false" form, matching the
-                // label-confirm write path. The clear sentinel takes it back to
-                // the "unknown" tri-state; a deleted key is KEPT (the server
-                // merges against the live record), so "Unknown / clear" used to
-                // leave it as it was (2026-10-21).
-                if (choice === 'true') merged.sample_printed = true;
-                else if (choice === 'false') merged.sample_printed = false;
-                else merged.sample_printed = window.FCC_DELETE_EXTRA;
-                return fetch('/api/update_filament', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ id: filamentId, data: { extra: merged } }),
-                }).then(r => r.json());
-            })
-            .then(saveRes => {
-                if (!saveRes || !saveRes.success) {
-                    Swal.fire({
-                        target: document.getElementById('filamentModal') || document.body,
-                        icon: 'error',
-                        // The review of Group 67 (B4): a lost answer may have landed.
-                        title: saveRes && saveRes.may_have_saved ? "Couldn't tell whether it saved" : 'Save failed',
-                        text: (saveRes && saveRes.msg) || 'Spoolman rejected the update',
-                        background: '#1e1e1e', color: '#fff',
-                    });
-                    return;
-                }
-                if (typeof showToast === 'function') {
-                    showToast('Swatch status updated', 'success', 4000);
-                    if (saveRes.warning) showToast(saveRes.warning, 'warning', 7000);
-                }
-                openFilamentDetails(filamentId, true);
-            })
-            .catch(err => {
-                Swal.fire({
-                    target: document.getElementById('filamentModal') || document.body,
-                    icon: 'error',
-                    title: 'Save failed',
-                    text: (err && err.message) || 'Network error',
-                    background: '#1e1e1e', color: '#fff',
-                });
-            });
+        // A raw JS boolean: spoolman_api.update_filament normalizes bools to the stored
+        // "true"/"false" form, matching the label-confirm write path. The clear sentinel
+        // takes it back to "unknown"; a key left out is KEPT (the server merges against the
+        // live record), so "Unknown / clear" used to leave it as it was (2026-10-21).
+        const value = choice === 'true' ? true : choice === 'false' ? false : window.FCC_DELETE_EXTRA;
+        _saveFilamentField(filamentId, 'sample_printed', value, 'Swatch Printed', () => {
+            if (typeof showToast === 'function') showToast('Swatch status updated', 'success', 4000);
+        });
     });
 };
 
@@ -1128,9 +1138,11 @@ window.moveSpoolFromCard = (spoolId, from) => {
 // weight box). Its questions are hosted there too. `opts.onSettled(outcome, words)`:
 // once, however it ends ('moved', 'failed' with why, 'cancelled', 'error'), from
 // fccForceMove, or here when its place list can't be read ('failed').
-let _forceFindCapture = false;      // the scan capture on its filter, installed once
+let _forceAsk = 0;      // the newest press opens it (a second one's popup took the first's place, its Escape left behind)
 window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
     const fromCard = !!(opts && opts.fromCard);
+    const ask = ++_forceAsk;
+    const gone = fromCard ? () => false : _windowGone('spoolModal', 'detail-id', spoolId);
     // Where it is drawn is decided as it opens, after the place list's read (review
     // round 2: a window closed during that read got the list drawn inside it, out of
     // sight, taking every Escape, and the weigh questions waiting behind it waited
@@ -1163,6 +1175,10 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
             // a list holding only "-- Unassigned --", and said nothing), as
             // fccForceMove reads one: the catch below says so and asks again.
             if (!Array.isArray(locs)) throw new Error((locs && locs.error) || 'the place list is not a list');
+            if (ask !== _forceAsk || gone()) {
+                settled('cancelled');
+                return;
+            }
             const hostEl = fromCard ? shownHost() : null;
             if (fromCard) {
                 const panel = document.querySelector('.offcanvas.show');
@@ -1233,20 +1249,11 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                     // spool to the place picked before (or back to the one it was in): a highlighted
                     // place is the picked one now, and the line under the list names it.
                     const whereLine = popup.querySelector('#swal-override-where');
-                    // A scan answers nothing here (Group 73): with the keyboard on Force Move its
-                    // Enter pressed it, and in the filter the label was typed in. It goes to the
-                    // scan path, which this window holds, and the line under the list says so.
-                    popup.setAttribute('data-fcc-scan-keys', '');
-                    if (!_forceFindCapture && window.installFieldScanCapture) {
-                        _forceFindCapture = true;
-                        window.installFieldScanCapture({ labels: true, match: (el) => el.id === 'swal-override-search' });
-                    }
-                    const letScansGo = window.fccHoldScans ? window.fccHoldScans({
-                        title: 'Force Location Override', element: popup,
+                    const letScansGo = _popupHoldsScans(popup, 'Force Location Override', {
                         hint: 'Pick the place in the list, or press Cancel and then scan',
                         cancel: () => { showConfirmOverlay(); return false; },     // it asks, as its button does
-                        flash: (msg) => { whereLine.textContent = msg; },
-                    }) : () => {};
+                        boxes: ['swal-override-search'],
+                    });
                     const sayWhere = () => {
                         const id = hiddenInput.value;
                         const item = Array.from(items).find((i) => i.getAttribute('data-id') === id);
@@ -1638,7 +1645,7 @@ window.fccForceMove = (spoolId, newLoc, locs, opts = {}) => {
         .then(r => r.json())
         .then(x => x, (e) => {
             if (typeof setProcessing === 'function') setProcessing(false);
-            failWords = window.fccNoAnswer(`#${spoolId} was moved`, 'Open the spool again to see where it is.');
+            failWords = window.fccNoAnswer(`#${spoolId} was moved`, 'Open the spool again to see where it is.', e);
             showToast(failWords, 'error', 7000);
             if (typeof onFail === 'function') { try { onFail(); } catch (e2) { console.error(e2); } }
             settle('failed');
@@ -2455,7 +2462,7 @@ const _askArchiveEmptyWeight = async (spoolId, filamentId, prefillWeight = null,
             if (!filOk) showToast(d && d.may_have_saved && d.msg ? d.msg
                 : `Save failed: ${d && d.msg ? d.msg : 'unknown'}`, 'error', 7000);
         } catch (e) {
-            showToast(window.fccNoAnswer('that weight was saved', 'Press Save weight again: it sends it again.'), 'error', 7000);
+            showToast(window.fccNoAnswer('that weight was saved', 'Press Save weight again: it sends it again.', e), 'error', 7000);
         }
         if (!filOk) { saving = false; if (saveBtn) { saveBtn.disabled = false; saveBtn.innerText = 'Save weight'; } return; }
 
@@ -3814,8 +3821,8 @@ const _editfilOpenModal = (fil) => {
         } catch (e) {
             console.error(e);
             showErr(isCreate
-                ? window.fccNoAnswer('the filament was created', 'Search for it before you press Save again.')
-                : window.fccNoAnswer('your changes were saved', 'Press Save again: it sends them again.'));
+                ? window.fccNoAnswer('the filament was created', 'Search for it before you press Save again.', e)
+                : window.fccNoAnswer('your changes were saved', 'Press Save again: it sends them again.', e));
         } finally {
             session.saving = false;
             saveBtn.disabled = false;
@@ -4117,8 +4124,9 @@ window.openAddFilamentForm = () => {
 // A label scanned with the keyboard in one of Edit Filament's or Edit Manufacturer's boxes
 // goes on as a scan and the box keeps its text (Group 73's review: it was typed in, and
 // Save sent "AcmeID:57", or 20057 g for an empty spool of 200). A box that takes a web
-// address keeps one; the three weights are weight boxes (fcc-weight-box), which have the
-// capture of their own. Installed once at load (inv_core.js is loaded before this file).
+// address keeps one (a manufacturer's website is never a spool's QR); the three weights are
+// weight boxes (fcc-weight-box), which have the capture of their own. Nor does a scan's type-ahead
+// change a list there. Installed once at load (inv_core.js is loaded before this file).
 (function () {
     if (typeof window.installFieldScanCapture !== 'function') return;
     const takesLinks = (el) => el.type === 'url' || el.id === 'editfil-external-query';
@@ -4129,7 +4137,12 @@ window.openAddFilamentForm = () => {
             && !!el.closest && !!el.closest('#editFilamentModal, #vendorEditModal')
             && !el.classList.contains('fcc-weight-box'),
         keep: (text, el) => takesLinks(el)
-            && !(window.fccIsLabel && window.fccIsLabel(text) && !/^https?:/i.test(text)),
+            && !(window.fccIsLabel && window.fccIsLabel(text) && !/^https?:/i.test(text))
+            && !(el.id === 'vendoredit-website' && /prusament\.com\/spool\//i.test(text)),
+    });
+    if (window.fccGuardDropdowns) window.fccGuardDropdowns(document.getElementById('editFilamentModal'), {
+        'editfil-color-direction': 'Color Direction', 'editfil-slicer-profile': 'Slicer Profile',
+        'editfil-external-source': 'Source', 'editfil-external-results': 'The list of what was found',
     });
 })();
 
@@ -4285,7 +4298,7 @@ const _showDeleteSpoolFlow = (spoolId) => {
                 onConfirm: async () => {
                     try {
                         const r = await fetch(`/api/spool/${spoolId}`, { method: 'DELETE' });
-                        const j = await r.json().catch(() => ({}));
+                        const j = await r.json();       // an error page: the catch below
                         if (!r.ok || !j.success) {
                             const err = `Delete failed: ${(j && j.error) || `HTTP ${r.status}`}`;
                             showToast(err, 'error', 7000);
@@ -4296,7 +4309,7 @@ const _showDeleteSpoolFlow = (spoolId) => {
                         document.dispatchEvent(new CustomEvent('inventory:sync-pulse'));
                     } catch (e) {
                         console.error(e);
-                        const err = window.fccNoAnswer(`#${spoolId} was deleted`, 'Close this and look for it before you try again.');
+                        const err = window.fccNoAnswer(`#${spoolId} was deleted`, 'Close this and look for it before you try again.', e);
                         showToast(err, 'error', 7000);
                         return { error: err };
                     }
@@ -4581,7 +4594,7 @@ const _showMergeConfirmStep = (srcId, srcLabel, target, spoolCount, hostModalEl)
             const r = await fetch(`/api/filament/${srcId}/merge_into/${target.id}`, {
                 method: 'POST',
             });
-            const j = await r.json().catch(() => ({}));
+            const j = await r.json();       // an error page: the catch below
             if (!r.ok || !j.success) {
                 const left = Array.isArray(j && j.spool_errors) ? j.spool_errors : [];
                 if (left.length) {
@@ -4606,7 +4619,7 @@ const _showMergeConfirmStep = (srcId, srcLabel, target, spoolCount, hostModalEl)
             document.dispatchEvent(new CustomEvent('inventory:sync-pulse'));
         } catch (err) {
             console.error(err);
-            const words = window.fccNoAnswer('they were merged', `Close this and look for filament #${srcId} before you try again.`);
+            const words = window.fccNoAnswer('they were merged', `Close this and look for filament #${srcId} before you try again.`, err);
             showToast(words, 'error', 7000);
             refused(words, true);
         }
@@ -4654,7 +4667,7 @@ const _showDeleteFilamentFlow = (filamentId, childSpoolCount, archivedCount = 0)
                 onConfirm: async () => {
                     try {
                         const r = await fetch(`/api/filament/${filamentId}`, { method: 'DELETE' });
-                        const j = await r.json().catch(() => ({}));
+                        const j = await r.json();       // an error page: the catch below
                         if (!r.ok || !j.success) {
                             const err = `Delete failed: ${(j && j.error) || `HTTP ${r.status}`}`;
                             showToast(err, 'error', 7000);
@@ -4670,7 +4683,7 @@ const _showDeleteFilamentFlow = (filamentId, childSpoolCount, archivedCount = 0)
                     } catch (e) {
                         console.error(e);
                         const err = window.fccNoAnswer(`filament #${filamentId} was deleted`,
-                            'Close this and look for it before you try again.');
+                            'Close this and look for it before you try again.', e);
                         showToast(err, 'error', 7000);
                         return { error: err };
                     }
@@ -5227,10 +5240,10 @@ window.vendorEditSave = () => {
         body: JSON.stringify({ data }),
     })
         .then(r => r.json().then(j => ({ ok: r.ok, body: j })))
-        .catch(() => {
+        .catch((e) => {
             throw Object.assign(new Error(isCreate
-                ? window.fccNoAnswer(`${name} was added`, 'Look for it in a Manufacturer list before you press Save again.')
-                : window.fccNoAnswer('your changes were saved', 'Press Save again: it sends them again.')), { unsure: true });
+                ? window.fccNoAnswer(`${name} was added`, 'Press Save again: if it was, FCC says it is there already.', e)
+                : window.fccNoAnswer('your changes were saved', 'Press Save again: it sends them again.', e)), { unsure: true });
         })
         .then(({ ok, body }) => {
             if (!ok || !body.success) {
