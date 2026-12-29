@@ -35,6 +35,16 @@ How the tests run, what they may touch, and how a test keeps intercepting what i
 
 **~20 minutes (5,897 tests on 2026-11-02; 1.5 minutes and 2,111 tests on 2026-10-14), so run it in the background.** Use it for iterating; use the full run (which includes the E2E) before committing anything that touches the frontend. Gating `require_server` alone would NOT be enough — a Playwright test can request `page` without it — hence the fixture-name list in `conftest.CONTAINER_FIXTURES`, pinned by `tests/test_offline_mode.py`.
 
+## The label helper's tests run on a desktop of their own
+
+`test_label_helper_70b.py`, `test_label_tray_70e.py`, `test_review_70e_pc.py` and `test_label_printers_settings_70e.py` start the real helper. Its console is hidden, and still took the keyboard from the window Derek was typing in for some seconds each time (2026-12-29: *"something keeps grabbing focus on the pc"*). So a run with any of them in it, the whole offline suite too, goes through `tests/own_desktop.py`:
+
+`"C:/Python314/python.exe" tests/own_desktop.py -m pytest tests/test_label_tray_70e.py -p no:cacheprovider -q --offline`
+
+It runs the same command on a Windows desktop nobody sees. A run that has them on the person's own desktop says so in its warnings.
+
+However it was started, and however it ends, the helpers such a run opened end with it (conftest.py puts the run in a Windows job, `own_desktop.end_with_this()`): one cut off in the middle, killed or short of memory, never reaches its tests' own clean-up, and left them open (Derek, 2026-12-29: *"several FCC Print helpers sitting in taskmanager"*). A new test file that starts PowerShell joins `own_desktop.NEEDED_BY` (`tests/test_own_desktop.py` holds it to that).
+
 ## The stand-ins for Spoolman
 
 **The in-memory Spoolman fakes store a PATCH's `extra` as Spoolman does (2026-10-21).** `tests/spoolman_extra_fake.py` merges key by key like 0.27 by default (a key left out is kept, a JSON null drops it) and checks each value by field type. `FCC_FAKE_SPOOLMAN_EXTRA=replace` runs the harnesses (move_engine_harness, deduct_wire_harness, the low-stock and archived-spool fakes) the 0.23 way instead, and the offline suite passes both ways. `SpoolmanHTTPFake` is a whole Spoolman over HTTP (records, field lists, a version, the list paths with `list_reads_fail` and `down` for a blip) for driving the real write functions (`tests/test_extras_clear_027.py`, `tests/test_stock_exclusion.py`, the audit's). It takes a spool's `remaining_weight` as Spoolman 0.27.1 does (Group 68.9): never stored; refused beside a `used_weight`, below 0, or on a spool with no `initial_weight` of its own; else `used = max(initial - left, 0)`. spoolman_api caches Spoolman's version and field lists per URL (`_SPOOLMAN_VERSION_CACHE`, `_FIELD_SCHEMA_CACHE`): a test that changes either resets both.
