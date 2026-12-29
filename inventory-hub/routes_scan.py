@@ -833,8 +833,8 @@ _BULK_MOVES_OFF_MSG = "Bulk Moves is turned off. Enable it in ⚙️ Settings �
 def _bulk_moves_off_scan_answer():
     """The scan path's refusal while Bulk Moves is off: an error the scanner UI
     toasts, plus an Activity Log line (CLAUDE.md: every scan outcome does both).
-    Names CMD:CANCEL when a session is still armed, because that is the one scan
-    an armed session still answers."""
+    Names the panel's ❌ Cancel when a session is still armed: its panel stays, and a
+    cancel is the one thing an armed session still answers."""
     msg = _BULK_MOVES_OFF_MSG
     if state.BULK_MOVE_SESSION.get('active'):
         msg += " Press ❌ Cancel on the 🔀 panel to clear the bulk move that is still armed."
