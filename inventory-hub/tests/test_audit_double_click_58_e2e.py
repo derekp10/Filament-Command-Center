@@ -635,9 +635,18 @@ class Board:
         if came == "failed":
             pytest.fail(words, pytrace=False)
         if came == "skipped":
+            self._put_away()
             pytest.skip(words)
         if came == "went on":
             print(f"note: {words}")
+
+    def _put_away(self):
+        """A second press made too late is a person's next press, and went through: what it opened (the
+        title bar's 🛒 Queue lies under Hide and under the report window's Close at some sizes) comes up
+        in two fades, past the next case's RESET, and that case was red for it (Group 73's run)."""
+        self.page.wait_for_timeout(600)
+        self.page.evaluate(RESET)
+        self.page.wait_for_function("() => !document.querySelector('.modal.show, .offcanvas.show')")
 
     def double_click_over(self, xy, brought, what):
         """A double click whose first press brings `brought` (a selector) under the
