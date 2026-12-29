@@ -33,13 +33,15 @@ def _said(p, words):
     return [float(m.group(1)) for _c, line, _h in p.log for m in [re.search(words, _shown(line))] if m]
 
 
-def _unread(monkeypatch, *sids):
-    """Spoolman doesn't answer for these spools at an Apply, until the next call."""
-    real = getattr(print_deduct._spool_read, "real", print_deduct._spool_read)
+def _unread(monkeypatch, *sids, after=0):
+    """Spoolman doesn't answer for these spools at an Apply (`after` so many reads), until the next call."""
+    real, reads = getattr(print_deduct._spool_read, "real", print_deduct._spool_read), []
 
     def read(sid):
-        return None if int(sid) in sids else real(sid)
-    read.real = real
+        if int(sid) in sids:
+            reads.append(sid)
+        return None if int(sid) in sids and len(reads) > after else real(sid)
+    read.real, read.sids = real, sids
     monkeypatch.setattr(print_deduct, "_spool_read", read)
 
 
@@ -646,13 +648,62 @@ def test_a_figure_typed_for_a_spool_that_waits_is_still_in_its_box(printing, mon
             20.0, grams, fill, typed, own), row
         assert row["remaining_after"] == row["remaining_before"] - 20.0
         assert (row.get("attempt_used_after") == 175.32) == why.startswith("a write")
-        if why.startswith("changed"):
-            break
+        _unread(monkeypatch, 243)
     _unread(monkeypatch)
     p.log.clear()
     _post(p.at("15:14"))
     # What is left of a row whose weight changed after the print ended is left there on purpose, and said so.
     assert (p.used(243), p.card, _said(p, UNCHARGED), _said(p, LEFT)) == (had + 20.0, None, uncharged, left)
+
+
+def test_a_spool_not_read_as_it_is_written_to_keeps_the_grams_of_its_last_try(printing, monkeypatch):
+    """The same, with the spools sent as picks: read once, and then not. The write that may have landed was for 20 g."""
+    p = printing
+    _end(p.at("13:06").tick("PRINTING", 0.42), "STOPPED")
+    _failing(monkeypatch, 243)
+    assert _post(p.at("15:10"))["errors"] and _post(p.at("15:11"), typed={243: 20.0})["errors"]
+    _failing(monkeypatch)
+    _unread(monkeypatch, 243, after=1)
+    assert app_module.app.test_client().post("/api/cancel_deduct/confirm", json={
+        "printer_name": INDX, "job_id": MAIN, "rev": p.card.get("rev", 0), "set_ack": {},
+        "charges": [{"row": 243, "sid": 243, "grams": 30.0}]}).get_json()["errors"]
+    (row,) = p.card["spools"]
+    assert (_box(row), row["grams"], row["attempt_used_after"], p.used(243)) == (30.0, 20.0, 120.0, 100.0), row
+
+
+@pytest.mark.parametrize("other", ["its write fails once more", "it is charged"])
+def test_a_box_emptied_after_a_figure_was_typed_in_it_stays_empty(printing, monkeypatch, other):
+    """#243 was weighed, 20 g were typed for it all the same, and FCC couldn't read it. Left at 0 g at the next Apply,
+    beside #229's grams, its row waits at that."""
+    p = printing
+    p.at("13:06").tick("PRINTING", 0.42).at("14:50")
+    for sid in (42, 243):
+        p.put(sid, "CR-CT-2-R1")
+    _end(p, "FINISHED")
+    p.at("15:05").weigh(243, 800.0)
+    _failing(monkeypatch, 229)
+    assert _post(p.at("15:10"), {"4": {229: 84.28}, "6": {243: 75.32}})["errors"]
+    _unread(monkeypatch, 243)
+    for clock, typed in (("15:12", 20.0), ("15:14", 0)):
+        _post(p.at(clock), typed={243: typed})
+        assert {r["sid"]: _box(r) for r in p.rest["spools"]}[243] == typed, p.rest["spools"]
+        _unread(monkeypatch)
+        _failing(monkeypatch, *([229] if other == "its write fails once more" else []))
+    assert (p.used(229), p.used(243)) == (10.0 if other == "its write fails once more" else 94.28, 200.0)
+
+
+def test_a_figure_typed_leaves_the_box_as_fcc_fills_it_in_anew(printing, monkeypatch):
+    """#243 was weighed, 20 g were typed all the same, and FCC couldn't read it. Weighed once more, it waits at 0 g."""
+    p = printing
+    _end(p.at("13:06").tick("PRINTING", 0.42), "STOPPED")
+    p.at("15:05").weigh(243, 800.0)
+    assert _post(p.at("15:10"))["errors"]
+    _unread(monkeypatch, 243)
+    assert _post(p.at("15:12"), typed={243: 20.0})["errors"] and _box(p.card["spools"][0]) == 20.0
+    _unread(monkeypatch)
+    p.at("15:13").weigh(243, 790.0)
+    assert _post(p.at("15:14"))["errors"] and p.used(243) == 210.0
+    assert _box(p.card["spools"][0]) == 0.0, p.card["spools"]
 
 
 @pytest.mark.parametrize("how", ["weighed in FCC", "on Spoolman's own page"])
@@ -793,6 +844,10 @@ def _step(p, r, card, last, how):
     out = app_module.app.test_client().post("/api/cancel_deduct/confirm", json=body).get_json()
     if out.get("msg"):
         return 0.0, 0.0, 0.0, 0.0       # refused: the card is as it was
+    waits = {r["sid"]: r for c in (p.card, p.rest) if c and c["job_id"] == card["job_id"] for r in c["spools"]}
+    for c in rows:
+        if c["row"] == c["sid"] in waits and (not c["grams"] or c["sid"] in print_deduct._spool_read.sids):
+            assert _box(waits[c["sid"]]) == c["grams"], (c, waits[c["sid"]])        # a box keeps what the person left in it
     return (sum(a["grams"] for a in out["applied"]), *((nudged, nudged) if first else _asks_more(p, card)),
             0.0 if first else max(0.0, over - sum(rest.values())))
 
@@ -832,7 +887,7 @@ def test_every_step_accounts_for_every_gram(p, monkeypatch, seed):
             if r.random() < 0.3:
                 p.weigh(r.choice(SPOOLS), r.choice([0.0, 30.0, 500.0]))
             _failing(monkeypatch, *(r.sample(SPOOLS, 2) if r.random() < 0.4 else []))
-            _unread(monkeypatch, *(r.sample(SPOOLS, 1) if r.random() < 0.3 else []))
+            _unread(monkeypatch, *(r.sample(SPOOLS, 2) if r.random() < 0.3 else []))
         else:
             _failing(monkeypatch)
             _unread(monkeypatch)

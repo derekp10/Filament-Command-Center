@@ -8949,7 +8949,7 @@ def _left_rows(rows, take_rest=None):
     spools left that (`take_rest`, _count_apply's). Grams typed down on it before are said by the mark it had then."""
     out = []
     for r in rows or []:
-        own, shown = _row_own(r), float(r.get("typed_g") or r.get("grams") or 0)
+        own, shown = _row_own(r), float(r.get("grams") or 0)
         if take_rest and shown > own:
             own += shown - own - take_rest(shown - own, str(_norm_pos(r.get("position"))))
         part = min(shown, own) if r.get("taken_off") else own
