@@ -100,8 +100,8 @@ CONFIG_SCHEMA = [
     Field("low_stock_g", "Low-stock threshold (g)", "float", 250.0,
           section="behavior", scope="server", min=0, max=10000,
           help="A filament counts as low when its in-stock spools (not archived, not "
-               "empty) add up to less than this many grams: per filament, across all its "
-               "spools. The ⚠️ Low stock list (the title bar's ⚠️ count opens it) uses it, "
+               "empty, not at ❓ Unknown) add up to less than this many grams: per filament, "
+               "across all its spools. The ⚠️ Low stock list (the title bar's ⚠️ count opens it) uses it, "
                "and so does the one Activity Log warning when a print or a weigh-out takes "
                "a filament under it. 0 = nothing is ever low (a filament with no stock left "
                "still shows as out)."),
@@ -120,7 +120,9 @@ CONFIG_SCHEMA = [
           section="client", scope="client",
           choices=["gross", "net", "additive", "set_used"],
           choice_labels={"gross": "Gross", "net": "Net", "additive": "Additive", "set_used": "Set Used"},
-          help="Which way of entering a weight the weigh window opens in."),
+          help="Which way of entering a weight the ⚖️ on a spool's card opens in. The wizard's "
+               "⚖️ Weigh from scale… opens in Gross until you change this. The Bulk Weigh-Out "
+               "list doesn't follow it: it starts on Net."),
     # Group 46.3; the choices renamed by Group 50.1 (Derek, 2026-10-29: they
     # were "XL-3" / "3" / "Tool 3", his own head's id, which means nothing on
     # another install; no setup's own names in Settings). inv_printer_status.js

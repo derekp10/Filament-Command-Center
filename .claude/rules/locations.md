@@ -13,6 +13,8 @@ What a location may be called, what its Type means and how it looks, and a locat
 
 `window.fccPlaceRow(id)` (inv_core.js) finds a place's row as the server does, whatever the id's case. A NEW LocationID (the editor's, a new toolhead's in Settings) is refused, in words, when it holds ' " < >, `:SLOT:` or `CMD:` (its labels couldn't be read back), or is Unknown or Unassigned, FCC's own lists (`locations_db.id_refusal`; a place that has such an ID keeps it); the editor tidies a new ID's spaces, Settings only those at its ends. It may hold a "/", so a location's route takes `<path:loc_id>`.
 
+**The editor's Auto parent says what Save will do:** an ID left as it was keeps its parent, whatever its ID's first part says (the server's rule, `routes_locations.py`), and the line under the box says that parent (`_syncParentBreadcrumb`; Group 73: it named the one the ID would give).
+
 ## A location's Type
 
 **A row's Type is read by one rule, once (Group 71.4):** `locations_db.canonical_type` runs as the locations file is loaded and as a location is saved (spacing and case aside, a Type FCC knows, `KNOWN_TYPES`, is that Type; any other stays the person's own), so a reader may compare a Type exactly and need not tidy it (some 65 older ones still do, which changes nothing); a new source of rows goes through it (`tests/test_type_rule_71.py`). A toolhead its printer doesn't list says so at each Save of it (`register_toolhead_on_printer`; `join=False` adds none).

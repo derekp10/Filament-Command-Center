@@ -238,16 +238,28 @@ def _settings(page):
     page.wait_for_selector("#cfgset-save")
 
 
-def test_a_label_scanned_in_a_settings_box_goes_on_as_a_scan(pg):
+@pytest.mark.parametrize("key", ["server_ip", "low_stock_g"])
+def test_a_label_scanned_in_a_settings_box_goes_on_as_a_scan(pg, key):
     """It was typed into the box, and the next Save sent it as the setting."""
     _settings(pg)
-    box = pg.locator('.cfgset-input[data-key="server_ip"]')
+    box = pg.locator(f'.cfgset-input[data-key="{key}"]')
     was = box.input_value()
     box.focus()
     scan(pg, "ID:57")
     pg.wait_for_timeout(300)
     assert box.input_value() == was
     assert scanned(pg) == ["ID:57"]
+
+
+@pytest.mark.parametrize("delay, stays", [(120, True), (8, False), (40, False)], ids=["by hand", "a fast scanner", "a slow one"])
+def test_a_web_address_typed_by_hand_is_the_boxs(pg, delay, stays):
+    """Enter after it sent it out as a scan, and put back what the box had held."""
+    _settings(pg)
+    box = pg.locator('.cfgset-input[data-key="server_ip"]')
+    box.fill("")
+    scan(pg, "http://192.0.2.10", delay)
+    pg.wait_for_timeout(300)
+    assert (box.input_value(), scanned(pg)) == (("http://192.0.2.10", []) if stays else ("", ["http://192.0.2.10"]))
 
 
 def test_a_label_scanned_in_the_new_tag_box_adds_no_tag(pg):
@@ -353,6 +365,57 @@ def test_a_scan_does_nothing_behind_a_settings_question(pg, opener, sel):
     assert "Answer the question on screen first" in pg.locator(sel).inner_text(), "the toast lies under it"
 
 
+QUESTIONS = [("a label printer's question", "#fcc-lps-confirm", '[data-dc="yes"]'),
+             ("Sweep Unused Tags", "#fcc-sweep-unused-overlay", "#sweep-overlay-commit"),
+             ("Import settings", "#fcc-config-import-overlay", "#cfgio-apply")]
+
+
+@pytest.mark.parametrize("name, sel, _yes", QUESTIONS, ids=[q[0] for q in QUESTIONS])
+def test_the_cancel_code_answers_a_settings_question(pg, name, sel, _yes):
+    window(pg, name)
+    before = len(pg.fcc_posts)
+    pg.evaluate("() => { document.activeElement.blur(); }")
+    scan(pg, "CMD:CANCEL")
+    pg.wait_for_function("(s) => !document.querySelector(s)", arg=sel, timeout=5000)
+    assert pg.fcc_posts[before:] == []
+
+
+@pytest.mark.parametrize("name, sel, yes", QUESTIONS[1:], ids=[q[0] for q in QUESTIONS[1:]])
+def test_a_settings_questions_yes_waits_out_a_double_click(pg, name, sel, yes):
+    window(pg, name)
+    before = len(pg.fcc_posts)
+    pg.locator(f"{sel} {yes}").click()
+    pg.wait_for_timeout(200)
+    assert pg.locator(sel).count() == 1 and pg.fcc_posts[before:] == []
+    assert pg.locator(f"{sel} {yes}").is_enabled()
+    pg.wait_for_timeout(ARM_MS)
+    pg.locator(f"{sel} {yes}").click()
+    pg.wait_for_function("(s) => !document.querySelector(s)", arg=sel, timeout=5000)
+
+
+LABEL_PRINTERS = {"success": True, "server_now": 1000, "helper_files": "aaa", "printers": [
+    {"id": "p1", "name": "Garage", "token": "made-up", "made_at": 1, "seen_at": None, "helper_says": "", "pc": "", "files": None,
+     "set_up": "/label-helper/garage", "waits": "added", "by_hand": False, "token_at": 1}]}
+
+
+@pytest.mark.parametrize("act, method", [("remove", "DELETE"), ("new_token", "POST")])
+def test_a_label_printers_yes_waits_out_a_double_click(pg, act, method):
+    pg.fcc_answers["/api/label_printers"] = LABEL_PRINTERS
+    pg.evaluate("() => { window.openConfigModal(); }")
+    if act == "new_token":
+        pg.locator('#config-label-printers [data-lps-act="hand"]').click()
+    pg.locator(f'#config-label-printers [data-lps-act="{act}"]').click()
+    pg.wait_for_selector("#fcc-lps-confirm")
+    pg.locator('#fcc-lps-confirm [data-dc="yes"]').click()
+    pg.wait_for_timeout(200)
+    asked = lambda: [m for m, p, _b in pg.fcc_posts if p.startswith("/api/label_printers/")]  # noqa: E731
+    assert asked() == [] and pg.locator("#fcc-lps-confirm").count() == 1
+    pg.wait_for_timeout(ARM_MS)
+    pg.locator('#fcc-lps-confirm [data-dc="yes"]').click()
+    pg.wait_for_timeout(200)
+    assert asked() == [method]
+
+
 @pytest.mark.parametrize("button, sel, path", [
     (".config-attrs-rm-choice", "#fcc-attr-remove-confirm", "/api/filament_attributes/remove_choice"),
     (".config-attrs-purge-choice", "#fcc-attr-purge-confirm", "/api/filament_attributes/remove_choice")])
@@ -432,6 +495,26 @@ def test_the_last_toolhead_isnt_said_to_be_taken_off(pg):
     assert "FCC keeps at least one toolhead" in toasts(pg) and "Toolheads saved" not in toasts(pg)
 
 
+def test_a_double_click_takes_one_toolhead_off(pg):
+    """The next row moved up under the pointer, and the second press took that one off too."""
+    heads = [{"location_id": f"PRINTER-1-{i}", "printer_name": "Printer one", "position": i} for i in range(4)]
+    pg.fcc_answers["/api/printer_map"] = dict(TOOLHEADS, entries=heads)
+    pg.evaluate("() => { window.openConfigModal(); }")
+    row = pg.locator(".pm-row .pm-remove").nth(1)
+    row.scroll_into_view_if_needed()
+    b = row.bounding_box()
+    spot = (b["x"] + b["width"] / 2, b["y"] + b["height"] / 2)
+    left = lambda: pg.locator(".pm-row .pm-loc").evaluate_all("(n) => n.map((x) => x.value.slice(-1)).join('')")  # noqa: E731
+    pg.mouse.click(*spot)
+    pg.wait_for_timeout(150)
+    pg.mouse.click(*spot, click_count=2)
+    pg.wait_for_timeout(50)
+    assert left() == "023"
+    pg.wait_for_timeout(ARM_MS)
+    pg.mouse.click(*spot)
+    assert len(left()) == 2, "a press of its own takes another"
+
+
 def test_a_toolhead_taken_off_says_its_location_went_too(pg):
     two = dict(TOOLHEADS, entries=TOOLHEADS["entries"] + [{"location_id": "PRINTER-2", "printer_name": "Two", "position": 0}])
     pg.fcc_answers["/api/printer_map"] = lambda method, path: (
@@ -471,6 +554,97 @@ def test_a_part_of_settings_that_couldnt_be_read_says_so_in_plain_words(pg, path
         pg.unroute(f"**{path}")
 
 
+HOLD_ALL = """(path) => { const real = window.fetch; window.__held = [];
+    window.fetch = (u, o) => (String(u).split('?')[0] === path ? new Promise((resolve) => {
+        window.__held.push((body) => resolve(new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })));
+    }) : real(u, o)); }"""
+
+
+def test_an_older_tag_report_paints_over_no_newer_one(pg):
+    """Two tags added one after the other: the first's report came last, and the second was missing."""
+    pg.evaluate("() => { window.openConfigModal(); }")
+    pg.evaluate(HOLD_ALL, "/api/filament_attributes/report")
+    pg.evaluate("() => { window.configAttrsScan(); window.configAttrsScan(); }")
+    report = ANSWERS["/api/filament_attributes/report"]
+    for i, choices in ((1, ["Matte", "Silk", "Glow"]), (0, ["Matte", "Silk"])):
+        pg.evaluate("([i, body]) => window.__held[i](body)", [i, dict(report, choices=choices)])
+        pg.wait_for_timeout(150)
+    assert "Glow" in pg.locator("#config-attrs-results").inner_text()
+    assert pg.locator("#btn-config-attrs-scan").is_enabled()
+
+
+def test_settings_opened_again_keep_what_was_typed(pg):
+    """The first opening's answer came after the second's, and put a typed value back."""
+    pg.evaluate("() => { window.openConfigModal(); }")
+    pg.evaluate(HOLD_ALL, "/api/config")
+    pg.evaluate("() => { window.renderConfigSettings(); window.renderConfigSettings(); }")
+    said = {"schema": config_schema.schema_for_ui(), "values": {"low_stock_g": 250}}
+    pg.evaluate("([i, body]) => window.__held[i](body)", [1, said])
+    box = pg.locator('.cfgset-input[data-key="low_stock_g"]')
+    box.fill("300")
+    pg.evaluate("([i, body]) => window.__held[i](body)", [0, said])
+    pg.wait_for_timeout(150)
+    assert box.input_value() == "300"
+
+
+@pytest.mark.parametrize("name, sel, yes, path, said", [
+    ("Sweep Unused Tags", "#fcc-sweep-unused-overlay", "#sweep-overlay-commit", "/api/filament_attributes/sweep_unused",
+     "can't tell whether they were swept"),
+    ("Sweep Unused Tags", "#fcc-sweep-unused-overlay", "#sweep-overlay-commit", None, "Sweep failed: Spoolman refused it.")],
+    ids=["no answer", "refused"])
+def test_a_sweep_that_failed_says_so_on_its_question(pg, name, sel, yes, path, said):
+    """Its toast lies under the question: not one word of it could be read."""
+    window(pg, name)
+    if path:
+        pg.route(f"**{path}", lambda r: r.abort())
+    else:
+        pg.fcc_answers["/api/filament_attributes/sweep_unused"] = {"success": False, "msg": "Spoolman refused it."}
+    pg.wait_for_timeout(ARM_MS)
+    pg.locator(f"{sel} {yes}").click()
+    pg.wait_for_function("(s) => !document.querySelector(s).disabled", arg=yes, timeout=5000)
+    assert said in pg.locator(f"{sel} [data-q-flash]").inner_text()
+
+
+def test_a_sweep_that_finds_nothing_left_says_so(pg):
+    """An earlier one had landed, its answer lost: "Swept 0 tags: "."""
+    window(pg, "Sweep Unused Tags")
+    pg.fcc_answers["/api/filament_attributes/sweep_unused"] = {"success": True, "removed": []}
+    pg.wait_for_timeout(ARM_MS)
+    pg.locator("#sweep-overlay-commit").click()
+    pg.wait_for_function("() => !document.getElementById('fcc-sweep-unused-overlay')", timeout=5000)
+    assert "Nothing was left to sweep" in toasts(pg) and "Swept 0" not in toasts(pg)
+
+
+@pytest.mark.parametrize("do, path, host", [
+    ("configRestoreFieldOrderApply()", "/api/spoolman/restore_field_order", "#config-restore-field-order-results"),
+    ("fcc_import", "/api/config/import", None), ("fcc_toolheads", "/api/printer_map", None)],
+    ids=["the field order", "the import", "the toolheads"])
+def test_a_change_in_settings_with_no_answer_says_the_page_cant_tell(pg, do, path, host):
+    if do == "fcc_import":
+        window(pg, "Import settings")
+        pg.evaluate("() => { window.fetch = () => Promise.reject(new TypeError('Failed to fetch')); }")
+        pg.wait_for_timeout(ARM_MS)
+        pg.locator("#cfgio-apply").click()
+    elif do == "fcc_toolheads":
+        pg.fcc_answers["/api/printer_map"] = TOOLHEADS
+        pg.evaluate("() => { window.openConfigModal(); }")
+        pg.wait_for_selector(".pm-row .pm-loc")
+        pg.route(f"**{path}", lambda r: r.abort() if r.request.method == "PUT" else r.fallback())
+        pg.locator("#pm-save").click()
+    else:
+        pg.route(f"**{path}", lambda r: r.abort())
+        pg.evaluate(f"async () => {{ window.openConfigModal(); await window.{do}; }}")
+    said = (lambda: pg.locator(host).inner_text()) if host else (lambda: toasts(pg))
+    pg.wait_for_timeout(400)
+    assert "FCC didn't answer, so the page can't tell whether" in said(), said()
+    assert "fetch" not in said()
+
+
+def test_a_printer_with_no_login_names_settings_part(pg):
+    said = pg.evaluate("() => window.printerCheckNote({ known: false, reason: 'no_credentials', printer_name: 'Printer one' })")
+    assert "⚙️ Settings, under 🔌 Printer Connections" in said and "Config" not in said
+
+
 # --- The search panel ----------------------------------------------------------------------------
 
 def _search(page):
@@ -481,7 +655,8 @@ def _search(page):
     return asked
 
 
-@pytest.mark.parametrize("typed, sent", [("#42", "42"), ("black #42", "black 42"), ("#", "#"), ("c#", "c#")])
+@pytest.mark.parametrize("typed, sent", [("#42", "42"), ("black #42", "black 42"), ("#", "#"), ("c#", "c#"),
+                                         ("RAL#3020", "RAL#3020")])
 def test_the_search_finds_a_number_written_as_fcc_writes_it(pg, typed, sent):
     asked = _search(pg)
     pg.locator("#global-search-query").fill(typed)
@@ -501,6 +676,56 @@ def test_a_picked_filter_alone_keeps_its_results_when_the_panel_opens_again(pg):
     pg.wait_for_timeout(200)
     text = pg.locator("#global-search-results").inner_text()
     assert "Glow" in text and "Type to search" not in text
+
+
+def _pulse(page, updated=None):
+    page.evaluate("""(u) => { document.dispatchEvent(new CustomEvent('inventory:sync-pulse', { detail: u ? { updatedSpool: u } : {} })); }""",
+                  updated)
+
+
+def test_a_change_refreshes_a_list_only_a_filter_made(pg):
+    asked = _search(pg)
+    pg.locator("#global-search-deployed").evaluate(
+        "(b) => { b.selectedIndex = 1; b.dispatchEvent(new Event('change', { bubbles: true })); }")
+    pg.wait_for_function("() => document.getElementById('global-search-results').innerText.includes('Glow')")
+    n = len(asked)
+    _pulse(pg)
+    pg.wait_for_timeout(300)
+    assert len(asked) > n              # the page's own heartbeat may ask too
+
+
+@pytest.mark.parametrize("then", ["Spoolman down", "FCC down", "the box emptied"])
+def test_the_results_before_dont_come_back_under_newer_words(pg, then):
+    """A spool of the search before was weighed: its list was drawn under what is searched now."""
+    _search(pg)
+    box, said = pg.locator("#global-search-query"), lambda: pg.locator("#global-search-results").inner_text()
+    box.fill("glow")
+    pg.wait_for_function("() => document.getElementById('global-search-results').innerText.includes('Glow')")
+    if then == "Spoolman down":
+        pg.fcc_answers["/api/search"] = {"success": False, "msg": "Spoolman didn't answer."}
+    elif then == "FCC down":
+        pg.route("**/api/search?*", lambda r: r.abort())
+    box.fill("" if then == "the box emptied" else "petg blue")
+    pg.wait_for_function("() => /didn't answer|Type to search/.test(document.getElementById('global-search-results').innerText)")
+    _pulse(pg, {"id": SEARCH_ROWS[0]["id"], "updates": {"remaining_weight": 5}})
+    pg.wait_for_timeout(200)
+    assert "Glow" not in said(), said()
+
+
+def test_a_scan_on_the_color_box_is_a_scan(pg):
+    """The keyboard stays on it after a pick: the next label was lost, with nothing said."""
+    _search(pg)
+    pg.evaluate("""() => { window.__stopped = []; window.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') window.__stopped.push(e.defaultPrevented); }); }""")
+    pg.locator("#global-search-color-picker").focus()
+    scan(pg, "ID:57")
+    pg.wait_for_timeout(300)
+    assert scanned(pg) == ["ID:57"] and pg.evaluate("() => window.__stopped") == [True]
+    pg.locator("#global-search-color-picker").focus()
+    pg.wait_for_timeout(2100)
+    pg.evaluate("() => { document.getElementById('global-search-color-picker').addEventListener('click', (e) => e.preventDefault()); }")
+    pg.keyboard.press("Enter")
+    assert pg.evaluate("() => window.__stopped") == [True, False], "a person's Enter still opens the colors"
 
 
 def test_a_label_scanned_on_spools_or_filaments_is_a_scan(pg):
@@ -527,6 +752,20 @@ def test_a_label_scanned_in_low_stocks_boxes_goes_on_as_a_scan(pg, name, box, de
     scan(pg, "ID:57", delay)
     pg.wait_for_timeout(300)
     assert scanned(pg) == ["ID:57"] and field.input_value() == "matte"
+
+
+def test_the_second_press_on_exclude_opens_no_filament(pg):
+    """It closes once FCC has answered: the second press landed on the list's row under it."""
+    pg.fcc_answers["/api/filament/"] = {"success": True}
+    window(pg, "Exclude from Low and Out")
+    pg.locator('input[name="fcc-stock-reason"]').first.check()
+    spot = _middle(pg, "#fcc-low-stock-reason [data-stock-dlg-save]")
+    pg.evaluate("() => { window.__heard = 0; document.addEventListener('click', (e) => { if (e.isTrusted) window.__heard += 1; }, true); }")
+    pg.mouse.click(*spot)
+    pg.wait_for_function("() => !document.getElementById('fcc-low-stock-reason')", timeout=5000)
+    pg.mouse.click(*spot, click_count=2)
+    pg.wait_for_timeout(50)
+    assert pg.evaluate("() => window.__heard") == 1
 
 
 # --- Edit Filament and Edit Manufacturer ----------------------------------------------------------
@@ -721,6 +960,7 @@ def test_a_sweep_on_its_way_isnt_called_off(pg):
     window(pg, "Sweep Unused Tags")
     pg.evaluate(HOLD, "/api/filament_attributes/sweep_unused")
     q = pg.locator("#fcc-sweep-unused-overlay")
+    pg.wait_for_timeout(ARM_MS)
     q.locator("#sweep-overlay-commit").click()
     pg.wait_for_function("() => typeof window.__answer === 'function'")
     for sel in ("#sweep-overlay-cancel", "#sweep-overlay-cancel-x", "#sweep-overlay-all", "#sweep-overlay-none",
@@ -738,6 +978,7 @@ def test_a_sweep_that_failed_gives_its_buttons_back(pg):
     window(pg, "Sweep Unused Tags")
     pg.evaluate(HOLD, "/api/filament_attributes/sweep_unused")
     q = pg.locator("#fcc-sweep-unused-overlay")
+    pg.wait_for_timeout(ARM_MS)
     q.locator("#sweep-overlay-commit").click()
     pg.wait_for_function("() => typeof window.__answer === 'function'")
     pg.evaluate("() => window.__answer({ success: false, msg: 'Spoolman refused it.' })")
@@ -803,3 +1044,49 @@ def test_the_auto_line_says_what_save_does(pg):
     new_id.fill("SHELF-1")
     assert "stays in Room one" in line.inner_text(), line.inner_text()
 
+
+
+# --- A window's own ✕, Close and Cancel ----------------------------------------------------------
+
+_CLOSERS = """(sel) => { const root = document.querySelector(sel); if (!root) return [];
+    const word = /^(✕|×|✖|cancel|close|done|keep|no,|don't|leave|hide|not |back to)/i;
+    return Array.from(root.querySelectorAll('button')).map((b, i) => { b.setAttribute('data-t-closer', i); return b; })
+        .filter((b) => b.getClientRects().length && !b.disabled && !b.classList.contains('fcc-help-btn')
+            && (b.matches('.btn-close, [data-bs-dismiss]') || word.test((b.getAttribute('aria-label') || b.innerText || '').trim())))
+        .map((b) => Number(b.dataset.tCloser)); }"""
+
+
+@pytest.mark.parametrize("entry", WINDOWS, ids=[w[0] for w in WINDOWS])
+def test_the_second_press_on_a_closing_button_reaches_nothing(pg, entry):
+    """A double click on a window's ✕ or Close pressed what lay under it: Print Reviews' Close
+    started an audit, Edit Manufacturer's Cancel turned Eject mode on."""
+    sel = entry[3]
+    n, seen = 0, []
+    while True:
+        open_window(pg, entry)
+        closers = pg.evaluate(_CLOSERS, sel)
+        if n >= len(closers):
+            break
+        b = pg.locator(f'{sel} [data-t-closer="{closers[n]}"]')
+        b.scroll_into_view_if_needed()
+        name = b.evaluate("(x) => (x.getAttribute('aria-label') || x.innerText || x.className).trim().slice(0, 40)")
+        box = b.bounding_box()
+        spot = (box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        pg.wait_for_timeout(ARM_MS)         # a yes that waits, waits no more
+        pg.evaluate("""() => { window.__heard = [];
+            if (!window.__hears) { window.__hears = true;
+                document.addEventListener('click', (e) => { if (e.isTrusted) window.__heard.push(e.target); }, true); } }""")
+        pg.mouse.click(*spot)
+        pg.wait_for_timeout(150)
+        gone = pg.evaluate("(s) => { const el = document.querySelector(s); return !el || !el.getClientRects().length; }", sel)
+        first = pg.evaluate("() => window.__heard.length")
+        pg.mouse.click(*spot, click_count=2)
+        pg.wait_for_timeout(50)
+        if gone and pg.evaluate("() => window.__heard.length") > first:
+            seen.append(name)
+        n += 1
+        pg.reload()
+        pg.wait_for_function("() => typeof window.fccHelpContextKey === 'function' && typeof window.registerHelp === 'function'")
+        pg.evaluate("() => { delete window.fccQuestionArmMs; }")
+    assert closers, "no closing button found"
+    assert seen == [], "the second press went through"

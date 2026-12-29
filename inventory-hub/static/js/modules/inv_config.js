@@ -600,7 +600,9 @@ console.log("🚀 Loaded Module: CONFIG");
         }
     };
 
+    let _reportAsk = 0;        // the newest report draws: an older one left out a tag added since
     window.configAttrsScan = async () => {
+        const ask = ++_reportAsk;
         const host = document.getElementById('config-attrs-results');
         const btn = document.getElementById('btn-config-attrs-scan');
         if (!host) return;
@@ -608,6 +610,7 @@ console.log("🚀 Loaded Module: CONFIG");
         if (btn) btn.disabled = true;
         try {
             const { body: d, why } = await window.fccRead('/api/filament_attributes/report', "the tags can't be listed");
+            if (ask !== _reportAsk) return;
             if (why || !d.success) {
                 host.innerHTML = `<div class="alert alert-danger py-2 mb-0">${_esc(why || d.msg || "FCC couldn't read the tags. Try again in a moment.")}</div>`;
                 return;
@@ -617,9 +620,10 @@ console.log("🚀 Loaded Module: CONFIG");
             _attrs.selected = new Set([..._attrs.selected].filter(id => stillValid.has(id)));
             _attrsRenderTable();
         } catch (e) {
-            host.innerHTML = `<div class="alert alert-danger py-2 mb-0">Load error: ${_esc(e.message || e)}</div>`;
+            console.error('Tag report', e);
+            host.innerHTML = '<div class="alert alert-danger py-2 mb-0">FCC\'s answer couldn\'t be read, so the tags can\'t be listed. Try again in a moment.</div>';
         } finally {
-            if (btn) btn.disabled = false;
+            if (btn && ask === _reportAsk) btn.disabled = false;
         }
     };
 
@@ -832,10 +836,15 @@ console.log("🚀 Loaded Module: CONFIG");
         });
         root.querySelector('#sweep-overlay-cancel').addEventListener('click', _closes(() => handle.cleanup()));
         root.querySelector('#sweep-overlay-cancel-x').addEventListener('click', _closes(() => handle.cleanup()));
-        root.querySelector('#sweep-overlay-commit').addEventListener('click', async () => {
+        // Its yes waits out a double click, as every question's (window.armedClick).
+        const armed = (fn) => (typeof window.armedClick === 'function'
+            ? window.armedClick(fn, typeof window.questionArmMs === 'function' ? window.questionArmMs() : 700) : fn);
+        const said = _flashOn(root);       // the toast lies under the question
+        root.querySelector('#sweep-overlay-commit').addEventListener('click', armed(async () => {
             const chosen = Array.from(root.querySelectorAll('.sweep-overlay-cb:checked'))
                 .map(cb => cb.dataset.choice);
             if (!chosen.length) return;
+            said('');
             setSweeping(true);
             try {
                 const r2 = await fetch('/api/filament_attributes/sweep_unused', {
@@ -863,22 +872,25 @@ console.log("🚀 Loaded Module: CONFIG");
                 }
                 if (!d2.success) {
                     window.showToast && window.showToast(`Sweep failed: ${d2.msg || 'unknown'}`, 'error', 7000);
+                    said(`Sweep failed: ${d2.msg || 'unknown'}`);
                     setSweeping(false);
                     return;
                 }
                 const removed = d2.removed || [];
                 _shield();
                 handle.cleanup();
-                window.showToast && window.showToast(
-                    `Swept ${_n(removed.length, 'tag')}: ${removed.join(', ')}`,
-                    'success', 5000,
-                );
+                // None left: an earlier sweep whose answer was lost had taken them.
+                window.showToast && window.showToast(removed.length
+                    ? `Swept ${_n(removed.length, 'tag')}: ${removed.join(', ')}`
+                    : 'Nothing was left to sweep: those tags are gone already.', 'success', 5000);
                 window.configAttrsScan();
             } catch (e) {
-                window.showToast && window.showToast(_noAnswer, 'error', 7000);
+                const words = "FCC didn't answer, so the page can't tell whether they were swept. Press Cancel, then Load report to see what it has.";
+                window.showToast && window.showToast(words, 'error', 7000);
+                said(words);
                 setSweeping(false);
             }
-        });
+        }));
     };
 
     // `force` mirrors the server-side usage gate — the caller has already

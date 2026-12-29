@@ -61,7 +61,7 @@
             when: '#manage-quickswap-section',
             lines: [
                 'Every dryer box slot feeding this toolhead (a printer shows all its toolheads\'). Tap a slot\'s spool, then Yes, swap: it goes onto the toolhead, and the spool it replaces goes back where it came from (with no record, the printer\'s room or Unassigned).',
-                'With a spool in your buffer, an empty slot shows ⬇️ Deposit from buffer: it puts that spool in the slot and onto the toolhead, asking first.',
+                'With a spool in your buffer, an empty slot shows ⬇️ Deposit from buffer: asking first, it puts that spool in the slot and onto the toolhead it feeds. In a one-spool dryer or a Printer Pool slot the spool is only stored.',
                 '↩️ Return to Slot puts the loaded spool back in a slot, asking first. 🔗 Bind a Slot… links another box slot to this toolhead, and 🛠️ Edit Full Bindings opens the box\'s feeds.',
                 'A one-spool dryer marked 🔗 attached goes with its own spool from toolhead to toolhead.',
             ],
@@ -70,7 +70,7 @@
             title: '📦 Archive lost spools (the Unknown list)',
             when: '[data-lost-archive-open]',
             lines: [
-                'Unknown lists the spools FCC has lost track of, each marked ❓ Lost with the audit that lost it. Scan one where you find it, then the label of the place it goes.',
+                'Unknown lists the spools FCC has lost track of. One an audit lost says ❓ Lost and the place it was lost from. Scan one where you find it, then the label of the place it goes.',
                 '📦 Archive lost spools… opens a list to tick the ones you have looked for everywhere: after one question they are written off as used up (0 g left) and archived, still at Unknown.',
             ],
         }, {
@@ -79,6 +79,7 @@
             lines: [
                 '🔀 Move all → starts a bulk move of the spools here: the Bulk Move panel opens and asks for the label of the place they go to. Nothing moves until you press 🔀 Commit Move there.',
                 'Opened while a bulk move is armed, this window shows 🔀 Show bulk move instead: it brings that move\'s panel back, and changes nothing. 🔀 Move all → with one armed already asks before it replaces it.',
+                "Several spools moved into a box with slots go in with no slot, those from another box's slots too: scan each one afterwards, then its slot's label, to set it.",
             ],
         }, {
             title: '🖨️ Labels',
@@ -86,7 +87,7 @@
                 'A spool\'s 🖨️ here (and the QR under its 🖨️ LABEL) adds its label to the print queue. With Label print buttons set to print at once (⚙️ Settings, under 🖥️ This Browser), it prints the label straight away instead.',
                 '🖨️ Print labels… opens this place\'s labels: its own, its slots\', and those of the places attached to it, each drawn as it prints, at its default. Choose what prints, then add them to the print queue, or print them now on this browser\'s label printer.',
                 'If the print queue holds this place already, the same button opens it as queued, and each change is made at once.',
-                'Each label\'s default is its kind\'s (⚙️ Settings, under 📍 Location label defaults), unless the place has one of its own (Edit Location, under 📍 Label default).',
+                "Each label's default is its kind's (⚙️ Settings, under 📍 Location label defaults), unless the place has one of its own (Edit Location, under 📍 Label default). The labels of the places it is part of always start at ×0.",
             ],
         }],
     });
@@ -129,10 +130,11 @@
             'One filament, the brand, material and color its spools share: its temperatures, weights, swatch and label status, and its spools.',
             'Associated Spools lists its spools and where each one is: 🔍 opens one, ✏️ edits it, 📥 puts it in your buffer, 🖨️ queues its label. Show Inactive adds the archived ones.',
             '➕ New Spool starts a spool of this filament, ✏️ Edit Filament changes the filament itself, and ➕ Queue Label adds its swatch label to the print queue.',
-            'With Label print buttons set to print at once (⚙️ Settings, under 🖥️ This Browser), that button reads 🖨️ Print Label and prints the swatch label straight away.',
+            "With Label print buttons set to print at once (⚙️ Settings, under 🖥️ This Browser), that button reads 🖨️ Print Label and prints the swatch label straight away; a spool's 🖨️ in the list prints its label straight away too.",
             'The ✏️ beside Swatch Printed or Slicer Profile changes it in place. The ✏️ beside Brand opens Edit Manufacturer, which changes the brand itself, for every filament of it.',
             '⚙️ holds Merge into another filament… (its spools move to the other one) and Delete this filament…, which deletes its spools too. Each asks first.',
             'Scans still work here: a spool\'s label puts it in your buffer, and another filament\'s label shows that filament instead.',
+            "➕ Queue All Active Spools queues a label for every spool listed. ⚖️ Backfill Empty Weights, there when some spools have none of their own, gives those (archived ones too) this filament's empty spool weight, or its brand's, at once and without asking.",
         ],
     });
 
@@ -142,10 +144,10 @@
         match: { modal: 'wizardModal' },
         lines: [
             "Adds new spools, or edits a spool and its filament. A label scanned while a box has the keyboard isn't typed there: it goes on as a scan, and the box keeps what you had typed.",
-            'Step 1 picks the filament: Existing Filament (search yours, or 🔍 Advanced Search), Import Database, or New Manual Form.',
+            'Step 1 picks the filament: Existing Filament (search yours, or 🔍 Advanced Search), New Manual Form, or Import Database. An import writes over what you typed in Step 2; for a filament you have, it picks that one and saves its blank details at once.',
             'Step 2 is the filament\'s details: changing them changes the filament for every spool of it. Step 3 is the spools: how many, Location, weight (⚖️ Weigh from scale…) and price.',
             "A Location that is a dryer box with slots, or a printer, asks which slot or toolhead first. A place's label scanned into Location picks that place.",
-            'CREATE INVENTORY (SAVE CHANGES when editing) saves. After a create the window stays open for the next batch, and 🖨️ #42 queues that new spool\'s label. Anything that would lose unsaved changes asks first: Cancel, ✕, Esc, or starting over.',
+            "CREATE INVENTORY (SAVE CHANGES when editing) saves. After a create the window stays open for the next batch, and 🖨️ #42 queues that new spool's label. With unsaved changes, Cancel, ✕, Esc, a click outside or starting over asks first.",
             'When adding spools, scan a Prusament spool\'s QR into its Spool box under 📷 Per-spool Prusament scan in Step 3: that spool is created with the weights and date it reads.',
             "When editing a spool, scan its QR into 📷 Link this spool to its Prusament QR: Save links the spool, unless another spool has that QR or it's another product. A QR scanned outside that box asks first: link it, start an Add, or keep editing.",
             "Under it, Prusament's values that differ: the filament's color, temperatures, tags, Purchase Link and Original Color, and this spool's total (keep the grams used or the grams left) and empty weight. Tick them, Put ticked values in the form, then Save.",
@@ -165,6 +167,7 @@
             'Type the weight and press Enter, or click 💾: the line goes away and the next box is ready. A weighed spool stays in your scan buffer.',
             'Auto-Archive 0g is on each time this opens: a spool weighed down to 0 g is archived and taken off its place. Turn it off to keep such a spool where it is.',
             'Scan a spool\'s label to add it to the list, or to jump to its box, then type its weight. A place\'s label still puts your buffered spools there, weighed or not, and they leave this list.',
+            'Close, ✕, Esc or a click outside closes it without asking, and a weight typed but not saved is gone. An archived spool weighed above 0 g is back in stock, where it was archived from (after a toolhead, FCC asks where).',
         ],
         scopes: ['Weigh-Out'],
     });
@@ -181,6 +184,7 @@
             'Auto Archive & Eject if Empty (0g) is on each time it opens: a spool saved at 0 g is archived and taken off its place.',
             "In Gross, when the empty spool's weight isn't known, Save asks for it first, and keeps the weight you give as this spool's own. For a new spool it offers one, about the reading less its filament: it can read a little high.",
             'Skip: save as filament left keeps no empty weight: your number is saved as the filament left, as Net does.',
+            'An archived spool weighed above 0 g is back in stock, at the box, cart or shelf it was archived from. One that came off a toolhead stays Unassigned, and FCC asks where it goes.',
         ],
         scopes: ['Weigh window'],
     });
@@ -257,7 +261,7 @@
             '#42 came off here: #42 printed up to this point (it ran out, or you swapped it), and #57 prints from here on. FCC splits HEAD-1\'s grams between the two there.',
             'FCC had it wrong: #57 was on HEAD-1 all along, and you only put FCC\'s record right. #57 gets all of HEAD-1\'s grams (from the last change on, if HEAD-1 had changed before).',
             'Not sure: nothing is recorded, and the print\'s review asks when the print ends. Enter, Esc and closing the page do the same.',
-            'A finished print whose every change you answered is charged with no review, unless something doesn\'t fit: the review then says what. A cancelled print always gets its review, filled in from your answers.',
+            "A finished print whose every change you answered is charged with no review, unless something doesn't fit: the review then says what. A cancelled print gets its review, filled in from your answers; if FCC can't measure it, the Activity Log says so.",
             'While “Take finished prints off their spools” is off in ⚙️ Settings, no finished print is charged.',
             'Scan the QR under a button to answer with it. Any other scan is ignored, and the question says so: scan it again once you have answered.',
             'Undo Last Move puts the spools back, and FCC forgets your answer with it.',
@@ -275,9 +279,9 @@
             'A line that names no spool has a list to pick one from: the spools that toolhead had, the ones in your scan buffer, or Another spool by #ID…, whose box takes a number like #42 or a scanned label.',
             "⚠️ under a spool: it was weighed, or its weight changed, since it printed. When FCC is sure the scale had counted these grams, they are left out of its box. When it can't tell, the box has them: check them.",
             "On a card FCC lost sight of, Charge the whole print, or How far it got with Work it out, works the grams out again. They still wait for the green button.",
-            "If the grams you typed don't add up to what a toolhead used, the green button turns orange and says how many it would leave out or add. Press it again to go ahead.",
+            "A toolhead FCC couldn't split lists each of its spools with an empty box. If what you type there doesn't add up, the green button turns orange and says how many grams it would leave out or add: press it again. Any other box is charged as typed, at one press.",
             "🗑️ Discard, then ⚠️ Confirm discard, drops a card and charges nothing more: for spools you have weighed since. A card with no green button is a print FCC couldn't measure: weigh its spools, then discard it.",
-            '×, Close and Esc keep every card. The 🛑 count on Live Activity, or by a printer in Printer Status, opens them again. A label scanned here works as anywhere: a spool joins your scan buffer, so it is in every list.',
+            '×, Close and Esc keep every card, but not grams typed or spools picked since. The 🛑 count on Live Activity, or by a printer in Printer Status, opens them again. A scanned spool joins your buffer and every list; with the keyboard on a list, it is picked there.',
         ],
     });
 
@@ -289,7 +293,7 @@
             'Pick the slot of a box a spool goes in. Each tile shows the spool in that slot (or EMPTY), the toolhead the slot feeds, and what that toolhead runs now.',
             '⭐ marks the slot FCC would choose itself. A grayed-out slot says why it can\'t take the spool.',
             'Picking a slot that feeds a toolhead loads the spool onto it too: FCC asks first when that toolhead runs a spool from elsewhere or its printer is printing. A tile that says the spool is stored there doesn\'t load it.',
-            'A slot that holds a spool asks first: Swap sends that spool to your scan buffer and files it back where it sat before; Overwrite leaves it in the box with no slot.',
+            'A slot that holds a spool asks first: Swap sends that spool to your scan buffer and files it back where it sat before (Unassigned when FCC has no record of that); Overwrite leaves it in the box with no slot.',
             'Scan a slot\'s label, or the QR on its tile, to pick it; the 📷 CANCEL QR beside Cancel cancels. Any other scan does nothing and says so: scan it again once the picker has closed.',
             'With several spools in your buffer it opens once for each one (1 of 3, 2 of 3). Esc stops there, and the rest stay in your buffer.',
             'From ↩️ Return it asks which slot the spool goes back to, and nothing is loaded.',
@@ -335,7 +339,7 @@
             '− and + set how many copies of a label print, up to 10, and ❌ takes a label off after asking. A place\'s ✏️ Choose labels… opens its own window, to choose which of its labels print and how many.',
             'Each copy leaves the queue as its printer prints it (through Windows, once the whole job has). A row that printed stays, ✓ printed, with ↻ Print again, until the window closes. A label in a print job has no tick: Print leaves it out.',
             'A 🖨️ on a spool or filament adds its label here, or prints it at once when the setting above says so (This Browser\'s Label print buttons, in ⚙️ Settings too): it joins this queue first, and stays when it doesn\'t print.',
-            '📄 Export CSV writes the ticked labels into the CSV files P-touch Editor prints from (one each for spools, swatches and places), and takes them off the queue. Overwrite on: each file holds only this batch. Off: the batch is added after what it holds.',
+            "📄 Export CSV writes the ticked labels into P-touch Editor's CSV files (one each for spools, swatches, places and a box's slots), and takes them off the queue. Overwrite on: each file holds only this batch. Off: the batch is added after what it holds.",
             '🗑️ Clear takes every label off after asking (a copy being printed still finishes). 🧵 Multi-spool… offers every spool of each filament you have more than one of. A spool or filament queued here is also in the 🏷️ Label Backlog until its new label is scanned.',
         ],
         sections: [{
@@ -354,16 +358,16 @@
             lines: [
                 'A place you queued can print several labels: its own, its slots\', and those of the places attached to it. The line under its name says what prints, and the preview steps through them.',
                 '✏️ Choose labels… opens the place\'s window: each change there is made at once, and Done closes it.',
-                'Each label starts at its default: its kind\'s (⚙️ Settings, under 📍 Location label defaults), unless the place has one of its own (Edit Location, under 📍 Label default).',
+                "Each label starts at its default: its kind's (⚙️ Settings, under 📍 Location label defaults), unless the place has one of its own (Edit Location, under 📍 Label default). The labels of the places it is part of start at ×0.",
                 'The labels follow the locations file: a place added inside it later joins them.',
-                'A print job stopped inside a place\'s labels keeps the whole place in the queue as it was, the labels that came out included. Labels that finished before it leave the queue.',
-                'A place stopped part-way reads ✓ 2 of 4 printed, and its preview says which didn\'t print. ↻ Print again puts it back with the counts it was printed with, those labels too.',
+                "A print job stopped inside a place's labels with Stop: keep them… keeps the whole place in the queue as it was, the labels that came out included. Labels that finished before it leave the queue.",
+                "Stopped with Stop: take them off…, the place leaves the queue and its row reads ✓ 2 of 4 printed: its preview says which didn't print, and ↻ Print again puts it back with the counts it was printed with, those labels too.",
             ],
         }, {
             title: '🖨️ Print jobs',
             when: '#queue-label-jobs',
             lines: [
-                'Each print job says where it is: waiting for its printer, printing (1 printed, printing the 2nd), printed, or didn\'t print and why (out of tape, say). Send the job again sends a failed one again.',
+                "Each print job says where it is: waiting for its printer, printing (the 2nd of 3), printed, or didn't print and why (out of tape, say). Send the job again sends a failed one again.",
                 'Cancel stops a job its printer hasn\'t taken yet, or one Windows is holding (the printer off, say). Stop… on a job being printed asks first: Stop: keep them in the print queue, Stop: take them off the print queue, or Don\'t stop.',
                 'A job printed label by label shows the label a stop starts at (A stop starts here): its printer finishes the labels it has already, the one printing and the one sent after it.',
                 'Cancel… on a job printing through Windows asks first: Windows may print its labels all the same, and FCC then asks you whether it printed.',
@@ -391,7 +395,7 @@
         lines: [
             'Each kind of place you have, under the kind most of them sit in, with how many there are and a few of their IDs.',
             'Its dropdown says whether that kind\'s labels print by default when you open 🖨️ Print labels… for a place: Print by default (×1) or Leave out by default (×0). Slots are the numbered slots of a box.',
-            'This is the place for a pattern most of your places share. A pick applies at once, for every place of that kind, and says so under its line.',
+            'This is the place for a pattern most of your places share. A pick applies at once, for every place of that kind, and says so under its line. A place already in the print queue follows it too, but for the counts you changed there.',
             'For a one-off, give that place a default of its own in Edit Location, under 📍 Label default: it overrides its kind\'s, for that place only.',
             '🖨️ Print labels… can still change any count before you print. The same list is in ⚙️ Settings, under 📍 Location label defaults.',
         ],
@@ -408,7 +412,7 @@
             "It opens on what prints. Show the other N or Show all N opens a line, Hide the rest folds it again, and Show every label opens them all. ＋ Add it prints a label that is left out. A label you set to ×0 stays there, dimmed, until its line is folded.",
             "Only its own label prints just the place's own label, Leave these out puts a line's labels at ×0, and Back to the defaults puts every label back at its default.",
             "A label another place in the print queue prints too says so (also ×1 with BOX-1's labels), so you can leave one of the two out.",
-            "Its spools lists the spools filed there, each spool's own label at ×0 until you add it; one the print queue holds already says so, and at ×0 stays there as it is. What it is part of, at the end, lists the places above it.",
+            "Its spools: the spools filed there, each at ×0 until you add it. One the print queue holds says so, and at ×0 stays there; in a queued place's window it shows the queue's count, and ×0 takes it off the queue. What it is part of lists the places above it.",
             "A place in the print queue shows what the queue prints for it: changes affect it immediately, Done closes the window, and 🛒 Open the queue goes to print it. For any other place, nothing is queued until 🖨️ Add to the queue or 🖨️ Print now.",
             'A scan closes it, and the scan goes on as usual.',
         ],
@@ -421,13 +425,14 @@
         title: 'Stop a print job',
         match: { overlay: 'fcc-label-stop-question' },
         lines: [
-            'Cancel on a print job being printed asks first, and names the labels its printer has already: they print either way (the one printing and the one sent after it).',
-            'Stop: keep them in the print queue stops the job once those are printed. The labels it doesn\'t print stay in the print queue for the next print.',
+            'Stop… on a print job being printed asks first, and names the labels its printer has already: they print either way (the one printing and the one sent after it).',
+            "Stop: keep them in the print queue stops the job once those are printed. The labels it doesn't print stay in the print queue, unticked: tick them to print them.",
             'Stop: take them off the print queue stops it the same way, and takes the labels it doesn\'t print off the print queue (copies queued by mistake, say).',
             'Don\'t stop (or Esc) lets the job print on.',
             'A job printing through Windows asks too: Cancel it in Windows\' print queue cancels it there, but Windows has probably sent its labels to the printer already, so they may all print. FCC then asks you whether it printed.',
             'Don\'t cancel (or Esc) lets that job print on.',
             'When the job has nothing left to stop (it is printing its last labels, say), the question says so, with its stops turned off: Close (or Esc) closes it.',
+            "A scan closes the question as Don't stop does: the job prints on, and the scan goes on as usual.",
         ],
         scopes: ['Stop a Print Job'],
     });
@@ -456,9 +461,9 @@
             'One place: the ID its label carries, its name, what kind of place it is, the place it sits in, and how many spools it holds.',
             '➕ Add Location opens it for a new place. So does the ➕ on a row of the Location List, for a place inside that one, with a Type, a Max Spools and an ID suggested (SHELF-1-R2, say): change any of them.',
             "Changing a place's ID moves nothing: its spools and the places inside it stay filed under the old ID, which its printed label still says. A printer with toolheads, or a toolhead on a printer, keeps its ID: change its Friendly Name.",
-            'Type: pick one, or type your own in the box under it. A Wall Shelf or a Row only groups the places inside it: scanning its label files no spool there. A Dryer Box made another Type forgets which toolheads its slots feed.',
+            'Type: pick one, or type your own under it. A Wall Shelf or a Row only groups places: its label files no spool there (a bulk move to it, or ⬇️ DEPOSIT HERE in its window, does). A Dryer Box made another Type forgets which toolheads its slots feed.',
             'Parent is the place it sits in: pick it in the list or with 🌳 Browse…, and the line under it shows the way up. Top level puts it in no place. Auto works it out from a new or changed ID; with the ID as it was, it leaves the parent as it is.',
-            "Max Spools: for a Dryer Box, how many slots it has (1 makes a one-spool dryer). Anywhere else, 0 is no limit, 1 makes it a place for one spool, and a higher number is only what its count is shown against: a scan doesn't stop there.",
+            "Max Spools: a Dryer Box's number of slots (1 makes a one-spool dryer; fewer slots forget what the lost ones fed). Elsewhere 0 is no limit and 1 a place for one spool. No number stops a scan that goes over it; a bulk move that wouldn't fit is refused.",
             '💾 Save Changes, or Enter in any box or list, saves and goes back to the Location List; a refused save says why and stays open. Cancel, ✕, Esc or a click outside goes back without saving.',
             "A label scanned while it is open isn't typed into its boxes: it works as on the dashboard, and the box keeps what it had. With your buffer empty, a place's label can open that place's window over this one.",
         ],
@@ -478,7 +483,7 @@
         title: 'Pick a parent location',
         match: { overlay: 'fcc-parent-tree-picker' },
         lines: [
-            'Picks the place this one sits in, from your places as a tree, each with its Type. Not offered: the place itself, those inside it, places with no Type, Unassigned and Unknown.',
+            'Picks the place this one sits in, from your places as a tree, each with its Type. Not offered: the place itself, those inside it, places with no Type or of Type Virtual Room / Zone, Unassigned and Unknown.',
             'Top level puts it in no place. Auto works the parent out from a new or changed ID (SHELF-1-R2 goes in SHELF-1); with the ID as it was, it leaves the parent as it is.',
             'Click a place, or go to it with ↑ ↓ and press Enter: it becomes the Parent in the window under this one, and 💾 Save Changes there saves it.',
             "Scan a place's own label to pick it. Any other scan is ignored, a slot's label too, and the picker says so: scan it again once it has closed.",
@@ -599,9 +604,9 @@
         title: 'Bulk Move',
         match: { overlay: 'fcc-bulkmove-panel-overlay' },
         lines: [
-            'Moves the spools of one place to another place, all in one go. Scan the label of the place they come from, then the label of the place they go to.',
+            'Moves the spools of one place to another, all in one go. Scan the label of the place they come from, then of the place they go to. From a place whose ID has no dash (GARAGE), those in GARAGE-BOX-1 and the like go too.',
             'The panel then lists what will move, and what is left in place and why (loaded on a toolhead, or in your scan buffer). Nothing has moved yet, so look it over first.',
-            '🔀 Commit Move, or the QR under it, moves the spools under Will move. Undo Last Move puts them back, all at once.',
+            "🔀 Commit Move, or the QR under it, moves the spools under Will move; Undo Last Move puts them all back. In a box with slots several get no slot, one alone does: scan each spool, then its slot's label.",
             'Changed your mind about where they go? Scan another place before you commit. To change where they come from, press ❌ Cancel and start again.',
             "A place that can't take them is refused, and the panel says why: a toolhead or a printer, the same place or one inside it, or one without room for them all, say. Then scan another.",
             'It never loads a toolhead. If it empties a slot that feeds one, the panel names that toolhead: the slot still feeds it, and stays empty until you refill it.',
@@ -625,7 +630,7 @@
             "Toolheads, Wall Shelves and Rows aren't listed. To load a toolhead, pick its printer: FCC asks which toolhead next. A dryer box with slots asks which slot.",
             "-- Unassigned --, first in the list, takes the spool out of its place. Undo Last Move can't take that back.",
             'FCC still asks first when a printer is printing with the toolhead the spool leaves or goes to. A spool moved from a card in your buffer leaves the buffer once the move is done.',
-            "A scan doesn't pick a place here: pick it in the list, or cancel, then scan the spool and the place's label.",
+            "A scan doesn't pick a place here, and the line under the list says so: pick the place in the list, or cancel, then scan the spool and the place's label.",
             'Cancel or Esc asks first, then closes with nothing moved. A click outside does nothing.',
         ],
         scopes: ['Force Location'],
@@ -651,7 +656,7 @@
             "Specs: empty spool weight, density, diameter, net weight, price and temperatures. ↩ from vendor marks an empty weight that is the manufacturer's: it stays so at Save unless you type one or press Use Vendor, which makes it the filament's own.",
             "Advanced: its slicer profile, links and legacy ID, and 📥 Import from External: type a name (Spoolman's own list) or scan a Prusament spool's QR into its box, press Parse, tick what to use and press Apply Selected. 💾 Save then keeps it.",
             'A changed name, material, vendor, original color name or tag puts the labels of its spools in stock on the 🏷️ Backlog. If its own swatch label was printed before, such a change, or a new color, also offers you a new one.',
-            "Cancel, ✕, Esc or a click outside closes it, and asks first when something isn't saved. Scans work as on the dashboard, but not with the keyboard in a box or on a list: click beside it first, or the label changes what is there.",
+            "Cancel, ✕, Esc or a click outside closes it, and asks first when something isn't saved. Scans work as on the dashboard, with the keyboard in a box or on a list here too: it keeps what it had (a box for a link keeps a web address).",
         ],
         sections: [{
             title: 'Close without saving?',
@@ -674,8 +679,8 @@
         },
         lines: [
             "How FCC works, part by part (📦 Build Info at the end says which version runs). A change here counts for every browser, except 🖥️ This Browser's choices (Text size, the title bar, Printer Status, Label print buttons), which only this browser keeps.",
-            "⚙️ General: where Spoolman is, how prints are charged, when a filament counts as low, and how labels look. Save settings saves it all. This Browser's choices apply as soon as you pick them (Default weigh-in mode waits for Save settings).",
-            "🖨️ Printers & Toolheads: each toolhead's ID, its printer and its Position (its number in the slicer, from 0). + Add toolhead adds one, 🗑 takes one off (not one a box slot feeds or a spool is on), and Save toolheads saves the list.",
+            "⚙️ General: where Spoolman is, how prints are charged, when a filament counts as low, and how labels look. Save settings saves what you changed. This Browser's choices apply as soon as you pick them (Default weigh-in mode waits for Save settings).",
+            "🖨️ Printers & Toolheads: each toolhead's ID, its printer and its Position (its number in the slicer, from 0). + Add toolhead adds one; 🗑 takes one off, and its location with it (not one a box slot feeds or a spool is on). Save toolheads saves the list.",
             "🔌 Printer Connections, under the toolheads: each printer's IP address and API key, which FCC needs to read what it prints. A blank key keeps the saved one, and a cleared IP removes the connection. Save beside one saves it, and Save toolheads saves them all.",
             '🏷️ Label Printers: add the printer FCC prints labels on, and set up the Windows PC it is plugged into by the steps shown. 📍 Location label defaults (which labels print by default) and 🎨 Location badge colors apply as soon as you pick.',
             '🏷️ Filament Attributes: press Load report for the tags and how many filaments have each. Add a tag, or tick filaments and add or remove one on all of them. ✕ takes a tag off every filament and hides it; ↩ unhide offers it again.',
@@ -689,7 +694,7 @@
                 "＋ Add new tag makes a tag you can then give to any filament. Adding a hidden tag's name again brings it back.",
                 "🧹 Sweep unused lists the tags no filament has, to delete them from Spoolman. Hidden tags aren't in that list.",
                 'Under Hidden, ↩ unhide offers a tag again, on no filament, and 🗑 purge deletes it from Spoolman too, after asking.',
-                '📋 Per-Filament Bulk Editor: its box narrows the list, and the tick at the top takes only the rows you see. A row you ticked stays ticked, and is changed, when the box hides it. Pick a tag, then ＋ Add to selected or − Remove from selected.',
+                '📋 Per-Filament Bulk Editor: its box narrows the list, and the tick at the top takes only the rows you see. A row you ticked stays ticked, and is changed, when the box hides it. ＋ Add to selected and − Remove from selected change them all at once, unasked.',
             ],
         }, {
             title: 'Remove a tag',
@@ -711,7 +716,7 @@
             lines: [
                 'Every tag no filament has, all ticked: untick the ones to keep, then press 🧹 Sweep selected. They are deleted from Spoolman too, with no undo, but a tag can be added again by its name.',
                 "FCC sets its tag list up again and writes every filament's tags back, after saving a copy on disk: wait for its message.",
-                'It opens on Cancel: Cancel, ✕ or Esc deletes nothing.',
+                "It opens on Cancel: Cancel, ✕ or Esc deletes nothing. Once you press 🧹 Sweep selected it can't be called off: the window stays until it is done.",
             ],
         }, {
             title: '⬆ Import settings',
@@ -752,7 +757,7 @@
             lines: [
                 "Pick why: Discontinued, Can't find it, One-off, Didn't like it, or Other, which needs a note. The note is for your own words.",
                 '🔕 Exclude takes the filament off Low and Out, their count and their warnings. On one that is excluded already, Save changes the reason or note, and ↩️ Include again puts it back and clears them.',
-                'Cancel, Esc or a click outside closes only this question and changes nothing. A scan never answers it: it goes on as a scan, and the question stays.',
+                "Cancel, Esc or a click outside closes only this question and changes nothing. A scan never answers it, but one that opens a window (a filament's label, say) closes it and the list, and a note you were typing is lost.",
             ],
         }],
     });
@@ -764,11 +769,11 @@
         lines: [
             'Finds your spools, or your filaments (the switch at the top), as you type: by words from the name, material, brand, color name or tags, or by number (#42 or 42). Every word you type has to be in it.',
             'A color (pick one, or type its hex code) puts the closest matches first. Narrow the list by material, and for spools by grams left, or by Deployed (on a toolhead) or not. In Stock leaves out archived and empty spools; turn it off to see those too.',
-            'A click on a spool, or its 📥, puts it in your scan buffer, as scanning it would, and the panel stays open for the next one. During an audit it counts that spool as found, with no label read.',
+            'A click on a spool, or its 📥, does what scanning its label does: it goes in your scan buffer (with Eject mode on, it is ejected instead), and the panel stays open for the next one. During an audit it counts as found, with no label read.',
             "On a spool's card: 🔍 opens it, ✏️ edits it, 🖨️ queues its label (or prints it at once, as ⚙️ Settings says), ⚖️ weighs it, 📍 opens its place (for one loaded from a box, that box), and the ✏️ beside 📍 moves it. ✅: its label is confirmed printed.",
             'A click on a filament opens it. ⚠️ Low stock lists the filaments running low or out. Refresh 🔄 searches again, ❌ clears the color, and Reset 🗑️ clears the text and every filter.',
             'Scans work as on the dashboard, with the keyboard in one of its boxes too: the label goes on as a scan, and the box keeps what you typed.',
-            '✕, Esc or a click beside the panel closes it, and so does opening a window from it. Your search is still there when you open it again.',
+            '✕, Esc or a click beside the panel closes it, and so does opening, editing or moving something from it; ⚖️ and ⚠️ Low stock open over it. Your search is still there when you open it again.',
         ],
         sections: [{
             title: '🔍 Advanced Search, for the wizard',
@@ -803,7 +808,7 @@
             "A new name isn't on the labels already printed, and FCC doesn't put those on the 🏷️ Backlog for it: queue new ones yourself.",
             '🔗 Merge… (not while adding one) puts two manufacturers together, for one that was made twice. Save or cancel what you changed here first. A yellow line under the name says when another one has the same name.',
             "Cancel, ✕, Esc or a click outside closes it without saving, and it doesn't ask first.",
-            "Scans work as on the dashboard, but not with the keyboard in one of its boxes: there a label's text is typed in, and Empty Spool Weight keeps its number. Click beside the box first.",
+            'Scans work as on the dashboard, with the keyboard in a box here too: the box keeps its text.',
         ],
     });
 
@@ -819,6 +824,7 @@
             "If a spool can't be moved, this filament stays and the question says which spool and why: Merge forever again moves the rest.",
             "Cancel or Esc closes it and changes nothing, as long as Merge forever hasn't been pressed.",
             "Don't scan a label into its box: the text is typed there. With the keyboard on a button, a scan goes on as on the dashboard, behind this window.",
+            "A moved spool's printed label isn't put on the 🏷️ Backlog. If the filament you keep has another brand, material or color name, queue new labels for the moved spools yourself.",
         ],
     });
 
@@ -848,7 +854,7 @@
             "After 📦 Update spool weights the next scan waits for FCC's answer. If the change is refused, the window says why and stays, and scans wait until you press Done (or Esc).",
             'While that spool is open in the wizard, nothing can be updated here: close the wizard first, then scan the QR again.',
             "🏷️ Queue label adds this spool's label to the print queue and closes the window. Done or Esc closes it; a click outside does nothing.",
-            "Another scan goes on as usual while it is open, and another Prusament spool's QR shows that spool here instead.",
+            "Another scan goes on as usual while it is open. Another Prusament spool FCC has is shown here instead; one FCC doesn't have opens the Add Inventory Wizard, and this window closes, as for any window a scan opens.",
         ],
     });
 
@@ -860,7 +866,7 @@
         lines: [
             'Works out how much filament is on the spool from a scale reading, for the Add Inventory Wizard. It opens from ⚖️ Weigh from scale… under Weight & Scale.',
             "Pick a mode. Gross: the scale reading with the spool on it; the empty spool's weight is taken off. Net: the filament alone. The preview shows what is left before you press Save Update.",
-            "With the spool's net weight known there are two more: Additive (grams added to what was used, like +25 or -10) and Set Used (the used weight itself). With none known, what is on the spool now is taken as a full spool.",
+            "With the net weight known (Spool Net Wt, else the filament's own) there are two more: Additive (grams added to what was used, like +25 or -10) and Set Used (the used weight itself). With none known, what is on the spool now is taken as a full spool.",
             'Save Update, or Enter, fills in the weight boxes behind it. Nothing is saved to the spool until you press CREATE INVENTORY or SAVE CHANGES there.',
             "In Gross with no empty weight known, Save Update asks for it first and puts it in the Spool Weight box, as this spool's own. Skip: save as filament left takes your number as the filament alone (offered when the net weight is known).",
             'When you are editing a spool, one weighed down to 0 g is archived and taken off its place once SAVE CHANGES saves it: there is no switch for that here.',

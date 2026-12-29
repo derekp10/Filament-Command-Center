@@ -295,7 +295,7 @@ const SearchEngine = {
         // Numbered here, before the empty box's own state, which is a search's answer too.
         const seq = this.searchSeq = (this.searchSeq || 0) + 1;
         // A number written as FCC writes it, #42, finds it too (Group 73; the audit's Find does).
-        const query = document.getElementById('global-search-query').value.trim().replace(/#(\d)/g, '$1');
+        const query = document.getElementById('global-search-query').value.trim().replace(/(^|\s)#(?=\d)/g, '$1');
         const material = document.getElementById('global-search-material').value;
         const colorHex = document.getElementById('global-search-color-hex').value.trim();
         const minWeight = document.getElementById('global-search-min-weight').value;
@@ -315,6 +315,7 @@ const SearchEngine = {
 
         // If nothing is typed, don't execute a massive search, just show empty state
         if (!query && !material && !colorHex && !minWeight && !maxWeight && !deployed && !sort) {
+            this.lastResults = null;      // nothing on show that a change in the inventory could draw again
             resBox.innerHTML = `
                 <div class="text-center text-light mt-5">
                     <h1 class="opacity-25 mb-3">💬</h1>
@@ -349,6 +350,7 @@ const SearchEngine = {
             const esc = window.escHtml || ((s) => String(s == null ? '' : s)
                 .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'));
             if (!data.success) {
+                this.lastResults = null;  // the search before's: a weighing drew them under these words
                 resBox.innerHTML = `<div class="text-danger p-3">${esc(data.msg)}</div>`;
                 return;
             }
@@ -356,6 +358,7 @@ const SearchEngine = {
             this.renderResults(data.results);
         } catch (e) {
             if (seq !== this.searchSeq) return;
+            this.lastResults = null;
             resBox.innerHTML = `<div class="text-danger p-3">FCC didn't answer, so it couldn't search. Try again in a moment.</div>`;
         }
     },

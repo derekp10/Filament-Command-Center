@@ -854,8 +854,13 @@ ${D} .fcc-stock-dlg-btn[disabled] { cursor:default; }
         if (first) { try { first.focus(); } catch (_) { /* noop */ } }
         overlay.panel.addEventListener('click', (e) => {
             if (e.target.closest('[data-stock-dlg-cancel]')) { if (!d.busy) _closeDialog(handle); return; }
-            if (e.target.closest('[data-stock-dlg-include]')) { _includeAgain(handle); return; }
-            if (e.target.closest('[data-stock-dlg-save]')) _saveDialog(handle);
+            // These close it once FCC has answered: the second press of a double click then lands
+            // on the list's row under them, and opened that filament.
+            const goes = e.target.closest('[data-stock-dlg-include], [data-stock-dlg-save]');
+            if (!goes) return;
+            if (e.detail && window.fccShieldNextPress) window.fccShieldNextPress();
+            if (goes.matches('[data-stock-dlg-include]')) _includeAgain(handle);
+            else _saveDialog(handle);
         });
         overlay.panel.addEventListener('change', () => _dialogMsg(d, ''));
     }

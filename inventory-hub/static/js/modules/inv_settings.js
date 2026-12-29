@@ -236,11 +236,14 @@
         }
     }
 
+    let _settingsAsk = 0;      // the newest read draws: an older opening's answer put a typed value back
     window.renderConfigSettings = async function () {
         const host = document.getElementById(HOST_ID);
         if (!host) return;
+        const ask = ++_settingsAsk;
         host.innerHTML = `<div class="text-info small"><span class="spinner-border spinner-border-sm me-2"></span>Loading settings…</div>`;
         const { body: d, why } = await window.fccRead('/api/config', "the settings can't be shown");
+        if (ask !== _settingsAsk) return;
         if (why || !d.schema) {
             const words = why || "FCC's answer couldn't be read, so the settings can't be shown. Try again in a moment.";
             host.innerHTML = `<div class="alert alert-danger py-2 mb-0">${_esc(words)}</div>`;
@@ -271,7 +274,11 @@
 
     function pmWireRow(row) {
         const rm = row.querySelector('.pm-remove');
-        if (rm) rm.addEventListener('click', () => row.remove());
+        // The next row moves up under the pointer: a double click took two toolheads off.
+        if (rm) rm.addEventListener('click', (e) => {
+            if (e.detail && typeof window.fccShieldNextPress === 'function') window.fccShieldNextPress();
+            row.remove();
+        });
     }
 
     // A printer's toolheads share its LocationID prefix (RCOI-1…RCOI-8 → printer
@@ -738,7 +745,10 @@
         root.querySelector('#cfgio-cancel').addEventListener('click',
             typeof window.fccClosingClick === 'function' ? window.fccClosingClick(cancel) : cancel);
         const applyBtn = root.querySelector('#cfgio-apply');
-        if (applyBtn) applyBtn.addEventListener('click', async () => {
+        // Its yes waits out a double click, as every question's (window.armedClick).
+        const armed = (fn) => (typeof window.armedClick === 'function'
+            ? window.armedClick(fn, typeof window.questionArmMs === 'function' ? window.questionArmMs() : 700) : fn);
+        if (applyBtn) applyBtn.addEventListener('click', armed(async () => {
             if (answered) return;
             answered = true;
             if (host) host.removeEventListener('hidden.bs.modal', onHostGone);
@@ -763,7 +773,7 @@
                 handle.cleanup();
                 if (window.showToast) window.showToast(NO_ANSWER, 'error', 7000);
             }
-        });
+        }));
     }
 
     window.wireImportExport = function () {

@@ -60,6 +60,8 @@ Uses `update_vendor_or_raise` (since Group 67.3 a write whose answer was lost an
 
 **One manufacturer per name (Group 66.1):** a rename to a name another vendor has (trimmed, inner spaces made one, any case: `spoolman_api.vendor_name_key`, `vendor_named`) answers 409 with `existing: {id, name}`, and a vendor list FCC couldn't read (`spoolman_api.read_vendor_list`: `(vendors, None)` or `(None, why)`) 502 with words; nothing written either way, one escaped WARNING Activity Log line. An edit that keeps the name, or changes only its own case or spacing, reads no list, and the list just read holding the vendor's own name makes no rename (Group 66 review round 1, R1-02: a weight edit of Sunlu #35 was refused as a rename onto #4's). The edit log's values escape their text. Pinned by `tests/test_vendor_names_66_1.py` and `tests/test_review1_vendor_routes_66.py`.
 
+Its boxes take a label as a scan, and its weight is a weight box (Group 73).
+
 ## Writes: a new manufacturer
 
 | `routes_inventory.py` | `POST /api/vendors` (`api_create_vendor`; Group 66.1) |

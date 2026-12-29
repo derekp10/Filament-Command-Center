@@ -398,6 +398,20 @@ window.armedClick = armedClick;
         if (e && e.detail) window.fccShieldNextPress();
         return fn();
     };
+    // A window that goes while a press's click is being handled shields that press by itself: a
+    // mountOverlay (its cleanup calls fccClosedByPress), Bootstrap's windows and panels, a
+    // SweetAlert2 button. One that goes later, once FCC has answered, calls fccShieldNextPress.
+    // Group 73's review: of 35 windows 23 had a ✕, Close or Cancel that let the second press
+    // through (Print Reviews' Close started an audit, Edit Manufacturer's Cancel put Eject mode on).
+    let clicking = false;
+    window.fccClosedByPress = () => { if (clicking) window.fccShieldNextPress(); };
+    window.fccHearFirst('click', (e) => {
+        if (!e.detail) return;             // a key's click
+        clicking = true;
+        setTimeout(() => { clicking = false; }, 0);
+        if (e.target && e.target.closest && e.target.closest('.swal2-actions button, .swal2-close')) window.fccShieldNextPress();
+    });
+    ['hide.bs.modal', 'hide.bs.offcanvas'].forEach((type) => document.addEventListener(type, window.fccClosedByPress));
 })();
 
 // --- THE SECOND PRESS OF A DOUBLE ENTER (Group 70d.1) ---
@@ -1585,7 +1599,8 @@ const installFieldScanCapture = ({ match, isScanPayload, onScan, labels = false,
     // the label's own keys, twice over, and than a burst's 150 ms). Right
     // after a letter (the key before it, or the box's text before the run), and
     // in a box of several lines, only when its keys came at scanner pace: there a
-    // person's Enter ends a line of a note ("https://example.com/pla", "ID:5 is bent").
+    // person's Enter ends a line of a note ("https://example.com/pla", "ID:5 is bent"). So does a
+    // web address anywhere: one typed by hand is the box's (Spoolman's own, in Settings).
     const labelFrom = (keys, el) => {
         const text = keys.map((x) => x.k).join('');
         for (let k = 0; k < keys.length; k++) {
@@ -1595,7 +1610,8 @@ const installFieldScanCapture = ({ match, isScanPayload, onScan, labels = false,
             if (k > 0 && keys[k].t - keys[k - 1].t <= Math.max(BURST_MS, 2 * pace)) continue;
             const prev = k > 0 ? keys[k - 1].k
                 : (keys[0].s0 > 0 ? keys[0].before.charAt(keys[0].s0 - 1) : '');
-            if ((LETTER.test(prev) || el.tagName === 'TEXTAREA') && pace > SCANNER_PACE_MS) continue;
+            if ((LETTER.test(prev) || el.tagName === 'TEXTAREA' || /^https?:/i.test(text.slice(k)))
+                && pace > SCANNER_PACE_MS) continue;
             return k;
         }
         return -1;
@@ -2980,7 +2996,7 @@ window.printerCheckNote = (detail, fallbackName) => {
     if (!detail || detail.known || detail.reason === 'not_in_printer_map' || detail.reason === 'no_toolhead') return '';
     const name = detail.printer_name || fallbackName || 'the printer';
     if (detail.reason === 'no_credentials') {
-        return `ℹ️ FCC has no login for ${name} — add it in Config's printer credentials.`;
+        return `ℹ️ FCC has no login for ${name}: add it in ⚙️ Settings, under 🔌 Printer Connections.`;
     }
     return `ℹ️ Couldn't reach ${name} — FCC can't tell whether it is printing.`;
 };
