@@ -322,11 +322,14 @@ await ask({{ print_changes: [{json.dumps(_change("k2", weighed=True))}] }});
 out.weighed = words(html().pop()); await click('.fcc-apc-no');
 await ask({{ print_changes: [{json.dumps(_change("k3", spools=unread))}] }});
 out.unread = words(html().pop()); await click('.fcc-apc-no');
+await ask({{ print_changes: [{json.dumps(_change("k4", weighed_in_print=True))}] }});
+out.during = words(html().pop()); await click('.fcc-apc-no');
 return out;
 """)
     assert ("This print had #42 [Legacy: 7] Acme PETG (White)38g before this print On HEAD-1 now "
             "#229 Acme PETG (Black)675g") in res["plain"], res["plain"]
     assert "38g, weighed since it came off" in res["weighed"], res["weighed"]
+    assert "38g, weighed during this print" in res["during"], res["during"]
     assert "before this print" not in res["unread"] and "0g" not in res["unread"], res["unread"]
 
 

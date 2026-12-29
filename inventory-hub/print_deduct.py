@@ -381,24 +381,33 @@ def _spool_names(sids):
 
 def charged_midway(rec):
     """What a completion given up in the middle of its charge had charged, for its line (Group 72):
-    " #42 … was charged 30.1g; #229 … and #243 … weren't charged: weigh the ones this print used.",
-    each spool's grams since `rec` (its queue record) read it at the print's end, or as it came
-    off. '' when FCC can't tell. Never raises."""
+    " #42 … was charged 30.1g; #229 … and #243 … weren't charged: weigh the ones this print used.".
+    By FCC's own record of its charges since this one began, which no weighing or other print is in,
+    and which is there while Spoolman isn't (a power cut); else by what the spool's used weight moved
+    since `rec` (its queue record) read it, for a charge FCC was stopped before noting. A spool weighed
+    since it came off isn't named: the scale counted it. '' when FCC can't tell. Never raises."""
     try:
-        was = {str(ev['from_sid']): ev.get('from_used') for ev in rec.get('swap_log') or []}
-        for head in (rec.get('end_heads') or {}).get('heads') or []:
-            was.update({str(sid): used for sid, used in (head.get('used') or {}).items()})
-        took, left, names = [], [], {}
-        for sid in sorted((s for s, used in was.items() if used is not None), key=int):
-            spool = _spool_read(sid)
+        began, end, was = float(rec["charging_since"]) - 0.001, rec.get('end_heads') or {}, {}
+        for ev in rec.get('swap_log') or []:
+            if not weigh_stamps.weighed_after(ev['from_sid'], ev.get('at')):
+                was[str(ev['from_sid'])] = (ev.get('from_used'), ev.get('from_used_at'))
+        for head in end.get('heads') or []:
+            was.update({str(sid): (used, _end_epoch(end)) for sid, used in (head.get('used') or {}).items()})
+        took, left, names, unsure = [], [], {}, False
+        for sid in sorted((s for s, (used, _at) in was.items() if used is not None), key=int):
+            (used, at), spool = was[sid], _spool_read(sid)
+            grams = weigh_stamps.charges_after(sid, began)
             if spool:
                 names.update(_name_of(spool))
-                grams = float(spool.get('used_weight') or 0) - float(was[sid])
-                took.append(f"#{sid} was charged {grams:.1f}g") if grams > 0.05 else left.append(f"#{sid}")
+                if grams <= 0.05 and not weigh_stamps.weighed_after(sid, at):
+                    grams = float(spool.get('used_weight') or 0) - float(used) - weigh_stamps.charged_after(sid, at)
+            elif grams <= 0.05:
+                unsure = True
+            took.append(f"#{sid} was charged {grams:.1f}g") if grams > 0.05 else left.append(f"#{sid}")
         if not took and not left:
             return ""
-        verb = "wasn't" if len(left) == 1 else "weren't"
-        rest = f"{_and_list(left)} {verb} charged: weigh the ones this print used" if left else "weigh them to be sure"
+        verb = f"{'was' if len(left) == 1 else 'were'}n't charged{', as far as FCC can tell' if unsure else ''}"
+        rest = f"{_and_list(left)} {verb}: weigh the ones this print used" if left else "weigh them to be sure"
         return " " + _named("; ".join(took + [rest]), names) + "."
     except Exception:
         return ""
@@ -2377,8 +2386,10 @@ def _answers_dont_fit(head, pos, start, events, when):
     th = (head or {}).get('toolhead') or f"T{pos}"
     if not events or any(ev.get('asked') != 'came_off' for ev in events):
         return f"a change on {th} has no answer"
-    if any(ev.get('unplaced') for ev in events):
-        return f"FCC couldn't see the printer when {th}'s spool changed"
+    unplaced = {ev.get('unplaced') for ev in events} - {None}
+    if unplaced:
+        return (f"FCC couldn't see the printer when {th}'s spool changed" if "unseen" in unplaced else
+                f"FCC can't tell at which stop {th}'s spool changed")
     if any(ev.get('print_unseen') for ev in events):
         return "FCC couldn't see the printer when this print started"
     points = [_swap_point(ev) for ev in events]

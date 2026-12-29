@@ -15,6 +15,7 @@ import os
 import re
 import sys
 import threading
+import time
 
 import pytest
 
@@ -57,6 +58,9 @@ class Rig:
         self.blip = False           # Spoolman doesn't answer the monitor's heads read
         self.downloads = True
         self.spool_reads = []
+        self.ahead = 0.0            # minutes a test lets go by
+        clock = time.time
+        monkeypatch.setattr(time, "time", lambda: clock() + 60 * self.ahead)
         monkeypatch.setattr(print_deduct, "_snapshot_active_spools", lambda *a, **k: self._read())
         monkeypatch.setattr(print_deduct, "_capture_print_heads", lambda *a, **k: self._capture())
         monkeypatch.setattr(prusalink_api, "get_printer_state", lambda fb, name: self._probe())
@@ -491,7 +495,7 @@ def test_a_spool_put_back_closes_the_question(run_out):
 @pytest.mark.parametrize("scanned", ["at the prompt", "after the resume"])
 def test_a_wrong_scan_put_right_while_it_prints_leaves_nothing(run_out, scanned):
     """A spool can't change on a moving head: with no stop since the wrong scan, #42 never
-    came off, whatever the resume made of the record in between."""
+    came off, whatever the resume made of the record in between. One line says what FCC took it for."""
     if scanned == "at the prompt":
         run_out.answer(run_out.load(0, 229), "not_sure")
         run_out.tick("PRINTING", 0.43)
@@ -502,7 +506,9 @@ def test_a_wrong_scan_put_right_while_it_prints_leaves_nothing(run_out, scanned)
     run_out.tick("PRINTING", 0.60)
     run_out.log.clear()
     assert run_out.load(0, 42) is None
-    assert run_out.open == [] and run_out.swaps == [] and run_out.log == []
+    assert run_out.open == [] and run_out.swaps == [] and len(run_out.log) == 1
+    assert _words(run_out.log[0][1]) == ("🔁 XL-1: #42 Acme PETG (White) is back on it during job 1142, so FCC takes the "
+                                         "scan of #229 Acme PETG (White) as a slip and asks nothing about it.")
     run_out.tick("PAUSED", 0.70)
     run_out.tick("PRINTING", 0.70)
     assert run_out.swaps == [] and run_out.latch["start_spools"]["0"] == 42
@@ -767,6 +773,7 @@ def test_a_spool_scanned_as_it_printed_is_a_change_at_a_later_prompts_resume(pri
     """That read has it on, and it had printed by then: FCC's line said no spool changed."""
     printing.load(0, 229)
     printing.tick("PRINTING", 0.41)
+    printing.ahead += 60
     printing.tick("ATTENTION", 0.80)
     printing.log.clear()
     printing.tick("PRINTING", 0.80)
@@ -779,6 +786,7 @@ def test_the_resumes_line_names_the_change_it_found_though_another_head_changed_
     """That one is told already, and comes after it in the print."""
     printing.load(0, 229)
     printing.tick("PRINTING", 0.41)
+    printing.ahead += 60
     printing.tick("ATTENTION", 0.80)
     printing.answer(printing.load(1, 300), "came_off")
     printing.log.clear()
@@ -871,6 +879,7 @@ def test_a_change_while_it_printed_that_nobody_explains_has_no_place(printing):
     finds the change, and only an answer could say where to split."""
     printing.tick("PRINTING", 0.55)
     change = printing.load(0, 229)
+    printing.ahead += 60
     printing.tick("PAUSED", 0.70)
     printing.tick("PRINTING", 0.70)
     assert printing.swaps == [(0, 42, 229, 0.55, None)]
@@ -878,6 +887,17 @@ def test_a_change_while_it_printed_that_nobody_explains_has_no_place(printing):
     printing.answer(change, "came_off")
     assert printing.swaps == [(0, 42, 229, 0.55, "came_off")]
     assert "unplaced" not in printing.latch["swap_log"][0]
+
+
+def test_since_a_change_fcc_missed_a_part_of_answers_for_nothing_before(run_out):
+    """FCC never saw #57 go on: taking #300's swap away leaves #229's, which this answer isn't about."""
+    cut = {"position": 0, "at": 1.0, "back_at": 2.0}
+    run_out.latch["swap_log"] = [dict(cut, seq=0, progress=0.10, from_sid=42, to_sid=229),
+                                 dict(cut, seq=1, progress=0.20, from_sid=57, to_sid=300)]
+    run_out.heads[0] = 300
+    msg = run_out.answer(run_out.load(0, 57), "out_of_date")["msg"]
+    assert "An earlier change on XL-1 has no answer, so the print's review asks" in msg
+    assert run_out.swaps == [(0, 42, 229, 0.10, None)]
 
 
 def test_not_sure_can_still_be_answered(run_out):
@@ -1560,7 +1580,8 @@ def test_the_resume_names_the_spools_it_finds_changed(run_out, monkeypatch):
     run_out.tick("PRINTING", 0.43)
     (line,) = run_out.said("resumed job 1142")
     assert _words(line) == ("🔁 XL: resumed job 1142 at ~43.0%, after a run-out, with a spool changed (T0: #42 Acme "
-                            "PETG (White) → #229 Acme PETG (White)): FCC splits its grams at the change.")
+                            "PETG (White) → #229 Acme PETG (White)): FCC splits its grams at the change, and its review "
+                            "asks when the print ends.")
     assert line.count("fcc-log-swatch") == 2 and lists == [False] and run_out.spool_reads == [42]
 
 

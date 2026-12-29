@@ -266,7 +266,8 @@ def test_not_sure_about_a_scan_put_right_is_said_as_well(run_out):
 @pytest.mark.parametrize("answer", ["came_off", "out_of_date"])
 @pytest.mark.parametrize("before", ["answered", "not answered"])
 def test_an_answer_says_what_becomes_of_a_head_that_changed_before(run_out, before, answer, downloads):
-    """The review asks only when the earlier change has no answer, and only while there is one."""
+    """The review asks only when the earlier change has no answer, and only while there is one. "FCC had it
+    wrong: #300 has been on it since ~42%" is one for that change too: #42 came off there."""
     earlier = run_out.load(0, 229)
     if before == "answered":
         run_out.answer(earlier, "came_off")
@@ -275,9 +276,10 @@ def test_an_answer_says_what_becomes_of_a_head_that_changed_before(run_out, befo
     run_out.downloads = downloads
     msg = run_out.answer(run_out.load(0, 300), answer)["msg"]
     hole = "An earlier change on XL-1 has no answer, so the print's review asks how to split its grams."
-    assert (hole in msg) == (downloads and before == "not answered")
+    told = before == "answered" or answer == "out_of_date"
+    assert (hole in msg) == (downloads and not told)
     promise = "FCC splits XL-1's grams there" if answer == "came_off" else "FCC charges #300 for that part."
-    assert (promise in msg) == (downloads and before == "answered")
+    assert (promise in msg) == (downloads and told)
 
 
 # =========================================================================== #
