@@ -1113,7 +1113,8 @@ def _stash_shortfall_review(printer_name, job_id, *, filename, scale, uncharged,
     charged, more = {}, {}
 
     def _emptied(d):
-        return d.get('remaining') is not None and float(d.get('remaining') or 0) <= 0.0
+        # `short`: a line has said what its record couldn't take (_short_of), so this card doesn't ask about it.
+        return d.get('remaining') is not None and float(d.get('remaining') or 0) <= 0.0 and not d.get('short')
     # Group 72: the emptied ones first. Of a head's several spools the one whose record hit
     # 0 g couldn't take its share; the first charged named another as the cause.
     for d in sorted(details or [], key=lambda d: not _emptied(d)):
@@ -1223,6 +1224,9 @@ def _stash_shortfall_review(printer_name, job_id, *, filename, scale, uncharged,
                         heads.append({"toolhead": head['toolhead'], "position": _norm_pos(line),
                                       "sid": s, "archived": False})
         causes[line] = cause
+    for d in details or []:
+        if d.get('short'):      # its record hit 0 g all the same
+            _mark(str(_norm_pos(d.get('position'))), d.get('toolhead'), d.get('sid'), True)
     if not lines and not rows:
         return None
     heads.sort(key=lambda h: (0, h['position']) if isinstance(h.get('position'), int)
@@ -2630,7 +2634,10 @@ def _charge_part(printer_name, part, label, watch=None, failed_out=None):
     if counted > 0:
         _say_counted(printer_name, part, now, counted)
     took = detail or next(iter(tried), None)
-    return detail, held, counted, _short_of(printer_name, part, now["charged"], took["grams"]) if took else 0.0
+    short = _short_of(printer_name, part, now["charged"], took["grams"]) if took else 0.0
+    if short and detail:
+        detail["short"] = short
+    return detail, held, counted, short
 
 
 def _short_of(printer_name, part, stretches, took):

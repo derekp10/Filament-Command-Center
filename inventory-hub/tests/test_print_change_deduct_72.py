@@ -15,6 +15,7 @@ from __future__ import annotations
 import html
 import json
 import os
+import random
 import re
 import sys
 import time
@@ -2489,6 +2490,44 @@ def test_what_the_scale_had_of_it_is_no_part_of_what_its_record_was_short_of(swa
     assert p.said("so 7.00g of this print weren't charged") and (p.ledger["counted"], p.ledger["short"]) == (30.08, 7.0)
 
 
+@pytest.mark.parametrize("seed", range(60))
+def test_every_gram_of_an_answered_print_is_charged_said_or_asked_about_once(p, seed):
+    """One to three changes of RCOI-5 at stops or as it printed, some spools weighed after they came off, and
+    records with anything from nothing to plenty left."""
+    rng = random.Random(seed)
+    p.figures = {0.25: {4: 21.0, 6: 18.0, 7: 5.0}, 0.50: {4: 40.5, 6: 37.0, 7: 11.0}, 0.75: {4: 63.0, 6: 56.0, 7: 16.0}}
+    left = {42: rng.choice([0.0, 3.0, 18.5, 60.0, 500.0]), 229: rng.choice([4.0, 11.5, 300.0]), 300: rng.choice([2.0, 15.0, 400.0])}
+    for sid, had in left.items():
+        p.spool(sid)["used_weight"] = 1000.0 - had
+    p.at("13:00").tick("PRINTING", 0.0).at("13:01").tick("PRINTING", 0.10)
+    on, runs, weighed = 42, [[42, None, None]], set()         # [spool, from, how it came off]
+    for n, at in enumerate(sorted(rng.sample([0.25, 0.50, 0.75], rng.randint(1, 3)))):
+        how = rng.choice(["ATTENTION", "PAUSED", "PRINTING"])
+        p.at(f"13:{10 + 12 * n:02d}").tick(how, at)
+        new = rng.choice([s for s in (42, 229, 300) if s != on])
+        p.at(f"13:{11 + 12 * n:02d}").swap(new)
+        p.at(f"13:{12 + 12 * n:02d}").tick("PRINTING", at)
+        runs[-1][2] = (at, how)
+        runs.append([new, at, None])
+        if rng.random() < 0.3 and on not in weighed:
+            p.at(f"13:{14 + 12 * n:02d}").weigh(on, left[on] if left[on] > 9 else 9.0)
+            weighed.add(on)
+        on = new
+    _finish(p)
+    led, card = p.ledger, p.rest
+    assert p.card is None and led, (runs, p.log[-3:])
+    asked = sum(sum(card["unresolved_usage"].values()) for card in [card] if card)
+    parts = [led["grams"], led.get("counted", 0), led.get("short", 0), led.get("shortfall", 0)]
+    assert round(sum(parts), 2) == 181.5 and (asked == led.get("shortfall") if card else led.get("shortfall", 0) < 1.0), (runs, led)
+    said = sum(float(m.split("so ")[1].split("g of this")[0]) for m in p.said("weren't charged to any spool"))
+    assert round(said, 2) == led.get("short", 0), (runs, p.said("weren't charged"))
+    # A card only where a spool that ran short fed RCOI-5 to the end, or came off as the print went on.
+    in_doubt = {sid for sid, _from, off in runs if off is None or off[1] == "PRINTING"}
+    if card:
+        cause = card["shortfall_causes"]["4"]
+        assert {str(s) for s in cause.get("sids") or [cause["sid"]]} <= {str(s) for s in in_doubt}, (runs, cause)
+
+
 def test_a_hundredth_too_few_is_no_word_at_all(swapped):
     _record_had(swapped, 42, 969.96)            # 30.04 g for its 30.08
     p = _finish(swapped)
@@ -2508,6 +2547,19 @@ def test_its_card_opens_still_when_fcc_had_the_spool_after_it_wrong(p):
     _finish(p)
     assert (p.used(42), p.used(229), p.used(300), p.card) == (1000.0, 10.0, 59.2, None)
     assert p.rest["unresolved_usage"] == {"4": 10.08} and p.said("weren't charged") == []
+
+
+def test_the_other_spool_ran_short_too(short):
+    """#229's record had 40 g for its 54.2, and it was on RCOI-5 at the end: the card asks about those 14.2 g,
+    names it alone, and offers #42 as run out."""
+    _record_had(short, 229, 960.0)
+    p = _finish(short)
+    cause = p.rest["shortfall_causes"]["4"]
+    assert p.rest["unresolved_usage"] == {"4": 14.2} and (cause["why"], cause["sid"]) == ("ran_out", 229)
+    assert "sids" not in cause and p.said("weren't charged") == [TOO_LITTLE]
+    assert {h["sid"]: h["archived"] for h in p.rest["heads_at_end"] if h["position"] == 4} == {42: True, 229: True}
+    (line,) = p.said("wasn't deducted")
+    assert _shown(line).startswith(f"⚠️ {INDX}: 14.20g of '{FILE}' wasn't deducted ({SNOW}'s record hit 0 g on RCOI-5) —")
 
 
 def test_the_other_spools_question_says_nothing_of_it(short):
