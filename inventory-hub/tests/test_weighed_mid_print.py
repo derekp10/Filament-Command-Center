@@ -654,13 +654,18 @@ def _pick(p, sid, *lines):
         "charges": [{"row": None, "sid": sid, "position": int(pos), "grams": left[pos]} for pos in lines]}).get_json()
 
 
+def _box(row):
+    """What the page draws in a row's box."""
+    return next(row[k] for k in ("typed_g", "prefill", "grams") if row.get(k) is not None)
+
+
 def _post(p, lines=None, typed=None):
     """Apply the card that asks as the page does: its rows as filled in, or `typed` {sid: grams} (0 isn't sent), and `lines`
     {line: {sid: grams}} picked by hand. With no line picked the page sends `updates`, no `charges`."""
     card = p.card or p.rest
     left = (card["usage_map"] if card.get("kind") == "no_spool" else card.get("unresolved_usage")) or {}
     charges = [{"row": r["sid"], "sid": r["sid"], "position": r["position"],
-                "grams": (typed or {}).get(r["sid"], r.get("prefill", r["grams"]))} for r in card["spools"]]
+                "grams": (typed or {}).get(r["sid"], _box(r))} for r in card["spools"]]
     charges += [{"row": None, "sid": sid, "position": int(pos), "grams": g}
                 for pos, who in (lines or {}).items() for sid, g in who.items()]
     charges = [c for c in charges if c["grams"]]

@@ -85,14 +85,18 @@
     // counted the print already), else the print's grams; "both should be heavily
     // noted in the UI so its very clear" that charging may count the print twice.
     // The server writes the words (`words`: which spool, when, on which screen).
-    function weighedHtml(rec, w) {
+    // `row` (a card's row): its box can hold what the person typed (`typed_g`) in the place
+    // of FCC's own figure (`prefill`), as FCC couldn't read the spool at the last Apply.
+    function weighedHtml(rec, w, row) {
         if (!w || !w.words) return '';
+        const typed = row && row.typed_g != null;
+        const fills = (own) => (typed ? `${fmtG(row.typed_g)} g filled in, as you typed` : `${own} filled in`);
         // Group 64 fix review 2 (CX4): a spool weighed while off its head between two
         // swaps (FX5's mark, `back`) has only its stretch after going back on filled
         // in, the part the scale didn't count: never "0 g", and charging it is right.
         const head = w.back
-            ? (w.again ? '⚠️ Weighed during this print: only what it printed after that is filled in' // Group 72: it never left
-                : '⚠️ Weighed while off its head: only its stretch after going back on is filled in')
+            ? (w.again ? `⚠️ Weighed during this print: ${fills('only what it printed after that is')}` // Group 72: it never left
+                : `⚠️ Weighed while off its head: ${fills('only its stretch after going back on is')}`)
             // Group 72: weighed while it was on the head, or its weight changed some other way.
             : w.during
             ? '⚠️ Its weight changed since this print began: check its grams first'
@@ -102,14 +106,14 @@
             // Group 65 fix review 3 (RX4): weighed after FCC last saw the print, every gram
             // on its row printed before that.
             : w.seen
-            ? '⚠️ Weighed after FCC last saw this print: 0 g filled in'
+            ? `⚠️ Weighed after FCC last saw this print: ${fills('0 g')}`
             : w.left                    // Group 72: the print went on without it
-            ? '⚠️ Weighed after it came off its toolhead: 0 g filled in'
+            ? `⚠️ Weighed after it came off its toolhead: ${fills('0 g')}`
             : w.known_order
-            ? '⚠️ Weighed after this print ended: 0 g filled in'
+            ? `⚠️ Weighed after this print ended: ${fills('0 g')}`
             : '⚠️ Changed weight after this print ended: check its grams first';
         const tail = w.back
-            ? "The grams filled in are the stretch the scale didn't count: type 0 only if it was weighed again after this print."
+            ? `${typed ? `The stretch the scale didn't count is ${fmtG(row.prefill)} g` : "The grams filled in are the stretch the scale didn't count"}: type 0 only if it was weighed again after this print.`
             : w.known_order
             ? 'Charging these grams would count the print twice: type them only if that weighing came before the print.'
             : w.during
@@ -896,7 +900,7 @@
         // write failed): drawn from its own grams, never as a hold, even on a record
         // that still carries the hold's mark.
         const weighed = s.weighed && s.weighed.words && s.attempt_used_before == null ? s.weighed : null;
-        const boxValue = weighed && s.prefill != null ? s.prefill : s.grams;
+        const boxValue = s.typed_g != null ? s.typed_g : (weighed && s.prefill != null ? s.prefill : s.grams);
         // Group 64 full review (WD6): a weighed row's box holds what FCC filled in (0 g
         // when the scale counted the print), so its preview is drawn from that, never
         // from the charge's `remaining_after`, which showed the spool losing the print.
@@ -931,7 +935,7 @@
                             padding-left:24px;color:#9aa;font-size:0.88rem;">
                     charge to: ${pickSelectHtml(rec, s.sid, s.sid, `this spool: ${spoolText(rec, s.sid, s)}`)}
                 </div>
-                ${weighedHtml(rec, weighed)}
+                ${weighedHtml(rec, weighed, s)}
                 ${noteHtml(rec, 'fcc-cr-row-note', '#7ec8ff', ((rec && rec.row_notes) || {})[String(s.sid)], 'ℹ️ ')}
             </div>`;
     }
@@ -1150,6 +1154,7 @@
             retry, retryG, retryWho: spoolListWords(once(retry.map((s) => s.sid))),
             retryMany: once(retry.map((s) => s.sid)).length > 1,
             who: spoolListWords(sids), many: sids.length > 1,
+            typed: rows.some((s) => s.typed_g != null),     // a box holds what was typed, not what FCC filled in
             known: lines.every((p) => !!causes[p].known_order) && rows.every((s) => !!s.weighed.known_order),
             onlyHeld: held.length > 0 && lines.length === Object.keys(un).length && rows.length === allRows.length,
         };
@@ -1173,13 +1178,14 @@
     // the print: when each weighing was, and what FCC knows of its order.
     function unseenBanner(rec, h) {
         const who = named(rec, h.who);
+        const zero = h.typed ? '0 g' : 'the 0 g filled in';
         const it = h.many ? 'them' : 'it';
         const was = h.many ? 'were' : 'was';
         const k = h.kinds || [];
         if (k.length === 1 && k[0] === 'seen') {
             return `FCC held these grams instead of charging them: ${who} ${was} weighed on FCC after FCC last
                     saw this print, and the grams on ${h.many ? 'their lines' : 'its line'} were all printed
-                    before that, so the scale already counted them. <b>Apply</b> with the 0 g filled in to leave
+                    before that, so the scale already counted them. <b>Apply</b> with ${zero} to leave
                     ${it} uncharged, or type the grams if that weighing came before them. Or <b>Discard</b>.`;
         }
         if (k.length === 1 && k[0] === 'unseen') {
@@ -1191,14 +1197,14 @@
         }
         if (k.length === 1 && k[0] === 'during') {
             return `FCC held these grams instead of charging them: ${who} changed weight while this print ran, and
-                    FCC can’t tell how much of it the scale counted. The grams filled in are all that
-                    ${h.many ? 'each' : 'it'} printed: change ${it} to what was printed after that, or to 0 g if the
+                    FCC can’t tell how much of it the scale counted. ${h.typed ? `Change ${it}` : `The grams filled in are all that
+                    ${h.many ? 'each' : 'it'} printed: change ${it}`} to what was printed after that, or to 0 g if the
                     scale counted all of it, then <b>Apply</b>. Or <b>Discard</b>.`;
         }
         if (h.known) {
             return `FCC held these grams instead of charging them: ${who} ${was} weighed on FCC after the grams
                     on ${h.many ? 'their lines' : 'its lines'} were printed, as each line says, so the scale
-                    already counted them. <b>Apply</b> with the 0 g filled in to leave ${it} uncharged, or type
+                    already counted them. <b>Apply</b> with ${zero} to leave ${it} uncharged, or type
                     the grams if a weighing came before them. Or <b>Discard</b>.`;
         }
         return `FCC held these grams instead of charging them: ${who} changed weight during or after this print,
@@ -1224,8 +1230,8 @@
         if (h.onlyHeld && (h.kinds || []).some((k) => DURING_KINDS.includes(k))) return unseenBanner(rec, h);
         if (h.onlyHeld && h.known) {
             return `FCC held these grams instead of charging them: ${named(rec, h.who)} ${h.many ? 'were' : 'was'} weighed
-                    on FCC after this print ended, so the scale already counted ${it}. <b>Apply</b> with the
-                    0 g filled in to leave ${it} uncharged, or type the grams if that weighing came before the
+                    on FCC after this print ended, so the scale already counted ${it}. <b>Apply</b> with
+                    ${h.typed ? '0 g' : 'the 0 g filled in'} to leave ${it} uncharged, or type the grams if that weighing came before the
                     print. Or <b>Discard</b>.`;
         }
         if (h.onlyHeld) {

@@ -21,7 +21,7 @@ import print_deduct  # noqa: E402
 import weigh_stamps  # noqa: E402
 
 from test_print_change_deduct_72 import INDX, JOB, _isolated, p  # noqa: E402,F401
-from test_weighed_mid_print import _apply, _end, _post, _shown, _waiting, printing  # noqa: E402,F401
+from test_weighed_mid_print import _apply, _box, _end, _post, _shown, _waiting, printing  # noqa: E402,F401
 
 MAIN, REST = str(JOB), f"{JOB}#shortfall"
 LEFT, UNCHARGED = r": left (\d+\.\d+)g of ", r": (\d+\.\d+)g of .* wasn't charged to any spool"
@@ -31,6 +31,16 @@ STAYS = r"(\d+\.\d+)g of (?:the print|'.*') stay uncharged\.$"
 def _said(p, words):
     """The grams the Activity Log's lines of this kind name, in order."""
     return [float(m.group(1)) for _c, line, _h in p.log for m in [re.search(words, _shown(line))] if m]
+
+
+def _unread(monkeypatch, *sids):
+    """Spoolman doesn't answer for these spools at an Apply, until the next call."""
+    real = getattr(print_deduct._spool_read, "real", print_deduct._spool_read)
+
+    def read(sid):
+        return None if int(sid) in sids else real(sid)
+    read.real = real
+    monkeypatch.setattr(print_deduct, "_spool_read", read)
 
 
 def _failing(monkeypatch, *sids):
@@ -533,7 +543,7 @@ def test_a_discard_says_all_that_stays_uncharged(printing, monkeypatch, left):
     assert _shown(p.log[0][1]).endswith(f"An earlier Apply had charged {charged:.2f}g; {uncharged:.2f}g of the print stay uncharged.")
 
 
-@pytest.mark.parametrize("card", ["the print's", "uncharged grams"])
+@pytest.mark.parametrize("card", ["the print's", "uncharged grams", "a line of those"])
 def test_a_discard_names_what_waits_whatever_was_typed_over_beside_it(printing, monkeypatch, card):
     """#243's 75.32 g wait on the card, and more than the card showed was charged beside them: it said that 0.00 g stay
     uncharged, or 37.22 g."""
@@ -548,10 +558,12 @@ def test_a_discard_names_what_waits_whatever_was_typed_over_beside_it(printing, 
             p.put(sid, "CR-CT-2-R1")
         _end(p, "FINISHED")
         _failing(monkeypatch, 229, 243)
-        assert _post(p.at("15:10"), {"4": {229: 84.28}, "6": {243: 75.32}})["errors"]
+        picks = {"4": {229: 84.28}, "6": {243: 75.32}}
+        assert _post(p.at("15:10"), {k: v for k, v in picks.items() if k == "6" or card == "uncharged grams"})["errors"]
         typed = {229: 170.0}                            # for RCOI-5's 84.28 g
     _failing(monkeypatch, 243)
-    assert _post(p.at("15:12"), typed=typed)["errors"]
+    lines, typed = ({"4": typed}, None) if card == "a line of those" else (None, typed)
+    assert _post(p.at("15:12"), lines, typed=typed)["errors"]
     (left,), job = (p.card or p.rest)["spools"], (p.card or p.rest)["job_id"]
     assert (left["sid"], left["grams"]) == (243, 75.32)
     p.log.clear()
@@ -588,30 +600,86 @@ def test_a_weighed_row_at_0_g_hides_no_line_when_its_spool_takes_another_row(pri
         assert _said(p, STAYS) == [97.22]
 
 
-@pytest.mark.parametrize("why", ["FCC couldn't read it", "it changed since the first try"])
-def test_a_figure_typed_for_a_spool_that_waits_is_still_in_its_box(printing, monkeypatch, why):
+def test_a_discard_of_a_review_that_charged_nothing_is_the_end_of_it(printing, monkeypatch):
+    """#231 had 4 g left of the grams typed for it, and no write worked. The Discard opened a card for the rest of them:
+    "FCC charged what it could for this print"."""
+    p = printing
+    p.spool(231)["used_weight"] = 996.0
+    _end(p.at("13:06").tick("PRINTING", 0.42), "STOPPED")
+    _failing(monkeypatch, *SPOOLS)
+    assert _post(p.at("15:10"))["errors"] and p.card["left_by_head"]["7"]["grams"] > 1
+    _discard(p.at("15:12"))
+    assert (p.card, p.rest) == (None, None)
+    assert _shown(p.log[-1][1]).endswith("no weight deducted."), p.log[-2:]
+
+
+@pytest.mark.parametrize("why, grams, fill, typed, own, left, uncharged", [
+    ("not read", 20.0, None, None, 20.0, [], []),               # a first Apply asks for what is typed, no more
+    ("changed since a write that failed", 20.0, 20.0, None, 75.32, [55.32], []),        # held: that is its fill-in now
+    # Only the box has the typed figure: the card speaks of the 75.32 g it holds, which the scale has, or a write that may
+    # have landed.
+    ("weighed, and then not read", 75.32, 0.0, 20.0, 75.32, [55.32], []),
+    ("a write that failed, and then not read", 75.32, None, 20.0, 75.32, [], [55.32]),
+])
+def test_a_figure_typed_for_a_spool_that_waits_is_still_in_its_box(printing, monkeypatch, why, grams, fill, typed, own,
+                                                                   left, uncharged):
     """20 g were typed for #243, and FCC charged nothing for now. Its box showed the card's 75.32 g again, and the next
     Apply charged those."""
     p = printing
     _end(p.at("13:06").tick("PRINTING", 0.42), "STOPPED")
-    read = print_deduct._spool_read
-    if why == "FCC couldn't read it":
-        monkeypatch.setattr(print_deduct, "_spool_read", lambda sid: None if int(sid) == 243 else read(sid))
-    else:
+    if "write that failed" in why:
         _failing(monkeypatch, 243)
+    elif why.startswith("weighed"):
+        p.at("15:05").weigh(243, 800.0)
+    if why != "not read":
         assert _post(p.at("15:10"))["errors"]
         _failing(monkeypatch)
+    if why.startswith("changed"):
         p.at("15:11").spool(243)["used_weight"] = 130.0
-    had, first = p.used(243), why == "FCC couldn't read it"         # a first Apply asks for what is typed, no more
-    assert _post(p.at("15:12"), typed={243: 20.0})["errors"] and p.used(243) == had
-    monkeypatch.setattr(print_deduct, "_spool_read", read)
-    (row,) = p.card["spools"]
-    assert (row["sid"], row["grams"], row.get("prefill", 20.0), _own(row)) == (243, 20.0, 20.0, 20.0 if first else 75.32)
-    assert row["remaining_after"] == row["remaining_before"] - 20.0
+    else:
+        _unread(monkeypatch, 243)
+    had = p.used(243)
+    for clock in ("15:12", "15:13"):        # a second time as the card draws it
+        assert _post(p.at(clock), typed={243: 20.0} if clock == "15:12" else None)["errors"] and p.used(243) == had
+        (row,) = p.card["spools"]
+        assert (_box(row), row["grams"], row.get("prefill"), row.get("typed_g"), _own(row)) == (
+            20.0, grams, fill, typed, own), row
+        assert row["remaining_after"] == row["remaining_before"] - 20.0
+        assert (row.get("attempt_used_after") == 175.32) == why.startswith("a write")
+        if why.startswith("changed"):
+            break
+    _unread(monkeypatch)
     p.log.clear()
     _post(p.at("15:14"))
-    # Its weight changed after the print ended: what is left of its row is left there on purpose, and said so.
-    assert (p.used(243), p.card, _said(p, UNCHARGED), _said(p, LEFT)) == (had + 20.0, None, [], [] if first else [55.32])
+    # What is left of a row whose weight changed after the print ended is left there on purpose, and said so.
+    assert (p.used(243), p.card, _said(p, UNCHARGED), _said(p, LEFT)) == (had + 20.0, None, uncharged, left)
+
+
+@pytest.mark.parametrize("how", ["weighed in FCC", "on Spoolman's own page"])
+def test_a_spool_that_changed_since_a_write_that_failed_is_said_alike(printing, monkeypatch, how):
+    """The card said that the scale had counted the print, 0 g filled in, and the log that FCC can't tell: "Apply again to
+    charge it". Where FCC can't, the card named the scale alone, and its own earlier try may have landed."""
+    p = printing
+    _end(p.at("13:06").tick("PRINTING", 0.42), "STOPPED")
+    _failing(monkeypatch, 243)
+    assert _post(p.at("15:10"))["errors"]
+    _failing(monkeypatch)
+    p.at("15:11")
+    if how == "weighed in FCC":
+        p.weigh(243, 820.0)
+    else:
+        p.spool(243)["used_weight"] = 130.0
+    p.log.clear()
+    out = _post(p.at("15:12"))
+    (row,), (held,), (error,) = p.card["spools"], out["held"], out["errors"]
+    words = row["weighed"]["words"]
+    assert words == held["words"] and error["error"] == f"{words}. Nothing was charged to it: check its line and Apply again."
+    assert words.endswith("so the scale already counted its 75.32 g" if how == "weighed in FCC" else
+                          "FCC can't tell whether the scale counted this print's 75.32 g, or whether its own earlier try "
+                          "already charged them")
+    line, waits = [_shown(m) for _c, m, _h in p.log]
+    assert "earlier attempt" not in line and words.split(" on RCOI-7 ")[1] in line and "Nothing was charged to it" in line
+    assert "still need a cancel-deduct review" in waits
 
 
 def test_a_weight_that_changed_since_the_first_try_is_asked_about_once(printing, monkeypatch):
@@ -698,7 +766,7 @@ def _step(p, r, card, last, how):
     first, nudged, over = card.get("requested_total") is None, 0.0, 0.0
     rest, rows, picks = _carried(card), [], []
     for row in card["spools"]:
-        own, fill = _own(row), row.get("prefill", row["grams"])
+        own, fill = _own(row), _box(row)
         more = own + (25.08 if how == "too much" else rest.get(str(row["position"]), 0.0))
         g = fill if first and how == "as shown" else round(
             r.choice([fill, fill, fill, own, more, 0.3 * own, 0.6 * own, 0]), 2)
@@ -764,8 +832,10 @@ def test_every_step_accounts_for_every_gram(p, monkeypatch, seed):
             if r.random() < 0.3:
                 p.weigh(r.choice(SPOOLS), r.choice([0.0, 30.0, 500.0]))
             _failing(monkeypatch, *(r.sample(SPOOLS, 2) if r.random() < 0.4 else []))
+            _unread(monkeypatch, *(r.sample(SPOOLS, 1) if r.random() < 0.3 else []))
         else:
             _failing(monkeypatch)
+            _unread(monkeypatch)
         before = copy.deepcopy(cards())
         card = r.choice(before)
         if n and r.random() < 0.12:

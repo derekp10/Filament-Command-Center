@@ -24,6 +24,8 @@ two that Apply grams typed or filled in pass there by design (an ordinary pick).
 """
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from test_cancel_review_picker_scan_js import (  # noqa: F401  (pytestmark: skip without node)
@@ -807,6 +809,45 @@ def test_a_retry_row_is_drawn_from_its_own_grams_never_as_a_hold(tmp_path):
                 heads_at_end=[{"toolhead": "HEAD-1", "position": 0, "sid": 200, "sids": [200]}])
     res = run(tmp_path, RESPOND_JS + RETRY_JS, {"pending": [rec], "spools": SPOOLS})
     assert res == {"box": "5", "weighed": None, "note": False}, res
+
+
+TYPED_JS = r"""
+return Object.fromEntries(D.pending.map((r) => {
+  const c = cardOf(r.job_id);
+  const text = (sel) => { const e = c.querySelector(sel); return e ? e.textContent.replace(/\s+/g, ' ').trim() : null; };
+  return [r.job_id, { box: c.querySelector('.fcc-cr-grams').value, after: text('.fcc-cr-preview'),
+                      note: text('.fcc-cr-weighed'), card: c.textContent.replace(/\s+/g, ' ') }];
+}));
+"""
+
+
+def test_a_box_that_keeps_what_was_typed_is_never_said_to_hold_fccs_figure(tmp_path):
+    """FCC couldn't read the spool at an Apply, so its box keeps the 20 g typed (`typed_g`). The line said "0 g filled in"
+    over them, and on a write that may have landed the card spoke of 20 g to retry, where FCC had sent 75.32 g."""
+    mark = {"words": WORDS_KNOWN, "known_order": True}
+    cards = {
+        "known": dict(mark), "seen": dict(mark, seen=True), "left": dict(mark, left=True),
+        "back": dict(mark, back=True), "again": dict(mark, back=True, again=True),
+        "during": {"words": WORDS_UNSURE, "known_order": False, "during": True},
+    }
+    pending = [_shortfall_with_rows(job, [_row(
+        200, 75.32, prefill=46.4 if w.get("back") else 0.0 if w["known_order"] else 75.32, typed_g=20.0, weighed=w,
+        remaining_after=880.0)], 75.32) for job, w in cards.items()]
+    pending.append(_shortfall_with_rows("retry", [_row(
+        200, 75.32, typed_g=20.0, attempt_used_before=100.0, attempt_used_after=175.32, remaining_after=880.0)], 75.32))
+    res = run(tmp_path, RESPOND_JS + TYPED_JS, {"pending": pending, "spools": SPOOLS})
+    assert {(r["box"], r["after"]) for r in res.values()} == {("20", "→ 880g")}, res
+    heads = {"known": "Weighed after this print ended", "seen": "Weighed after FCC last saw this print",
+             "left": "Weighed after it came off its toolhead", "back": "Weighed while off its head",
+             "again": "Weighed during this print"}
+    for job, words in heads.items():
+        assert res[job]["note"].startswith(f"⚠️ {words}: 20 g filled in, as you typed"), res[job]
+        assert not re.search("the 0 ?g filled in|only .* is filled in|The grams filled in are", res[job]["card"]), res[job]
+        assert "75.32g held" in res[job]["card"], res[job]
+    assert "The stretch the scale didn't count is 46.4 g:" in res["back"]["note"], res["back"]
+    assert "Apply with 0 g to leave it uncharged" in res["known"]["card"] and "are all that" not in res["during"]["card"], res
+    assert res["retry"]["note"] is None and "75.32g to retry" in res["retry"]["card"], res["retry"]
+    assert "75.32g unconfirmed" in res["retry"]["card"], res["retry"]
 
 
 PARTFAIL_JS = r"""
