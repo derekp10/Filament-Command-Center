@@ -665,6 +665,7 @@ def _post(p, lines=None, typed=None):
                 for pos, who in (lines or {}).items() for sid, g in who.items()]
     return app_module.app.test_client().post("/api/cancel_deduct/confirm", json={
         "printer_name": INDX, "job_id": card["job_id"], "rev": card.get("rev", 0), "set_totals": left,
+        "set_ack": {pos: sum(who.values()) for pos, who in (lines or {}).items()},
         "charges": [c for c in charges if c["grams"]]}).get_json()
 
 

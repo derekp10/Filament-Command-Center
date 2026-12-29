@@ -1035,11 +1035,13 @@
     }
     function shortfallReason(c, pos) {
         const head = c.toolhead || `T${pos}`;
-        if (c.why === 'ran_out') {
+        if (c.why === 'ran_out' || c.why === 'too_little') {
             // Round 2 (R3): every spool of the head whose record hit 0 g (a head
             // split at its swaps can have several).
             const who = Array.isArray(c.sids) && c.sids.length > 1
                 ? `the records of ${spoolListWords(c.sids)}` : `#${c.sid}'s record`;
+            // One picked on a card, with less left than it was charged, that has filament again (or still).
+            if (c.why === 'too_little') return `${who} had too little left on ${head}`;
             return `${who} hit 0 g on ${head}${c.archived ? ' (archived)' : ''}`;
         }
         if (c.why === 'no_spool') return `no spool was loaded on ${head}`;
@@ -1071,7 +1073,7 @@
             const c = causes[pos] || {};
             const head = c.toolhead || (atEnd.find((h) => String(h.position) === String(pos)) || {}).toolhead;
             const where = head ? `T${esc(pos)} · ${esc(head)}` : `T${esc(pos)}`;
-            const own = (c.sid != null && !c.archived) ? c.sid : null;
+            const own = (c.sid != null && !c.archived && c.why !== 'too_little') ? c.sid : null;
             const ownLabel = own != null ? `${spoolText(rec, own)} — on ${head || 'T' + pos} ${words.end}` : '';
             const line = `pos:${pos}`;
             // Decision 1: a spool weighed (or changed) after the print ended: its

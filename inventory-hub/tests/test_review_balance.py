@@ -17,7 +17,6 @@ import pytest
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 import app as app_module  # noqa: E402
-import cancel_review_store  # noqa: E402
 import print_deduct  # noqa: E402
 
 from test_print_change_deduct_72 import INDX, JOB, _isolated, p  # noqa: E402,F401
@@ -147,12 +146,260 @@ def test_grams_of_a_row_sent_to_another_spool_are_said_once(printing, monkeypatc
     assert (_said(p, LEFT), _said(p, UNCHARGED)) == ([75.32], [])
 
 
+# -- grams typed on a row that waits -----------------------------------------
+WAITS = pytest.mark.parametrize("why", ["held", "a write failed"])
+
+
+def _again(p, monkeypatch, why, sid, clock, typed):
+    """`typed` for a row (or {spool: grams}), at an Apply that leaves it waiting: weighed once more, or its write fails."""
+    if why == "held":
+        p.at(clock.replace(":1", ":0", 1) if clock == "15:10" else clock).weigh(sid, 1000.0 - p.used(sid) - 1.0)
+    else:
+        _failing(monkeypatch, sid)
+    assert _post(p.at(clock), typed=typed if isinstance(typed, dict) else {sid: typed})["errors"]
+    _failing(monkeypatch)
+    p.log.clear()
+    return p
+
+
+def _first(p, monkeypatch, why, typed):
+    """The first Apply of a cancelled print's card, with `typed` for #229, which waits. #42 had 5 g of its 30.08 left."""
+    p.spool(42)["used_weight"] = 995.0
+    p.at("13:06").tick("PAUSED", 0.42).at("13:08").swap(229)
+    _end(p.at("13:14").tick("PRINTING", 0.42), "STOPPED")
+    return _again(p, monkeypatch, why, 229, "15:10", typed)
+
+
+@WAITS
+@pytest.mark.parametrize("first, then, rest, said", [
+    (44.2, 44.2, 25.08, []), (44.2, 54.2, 25.08, []), (44.2, 79.28, None, []), (44.2, 40.0, 25.08, [4.2]),
+    (64.2, 64.2, 25.08, []), (64.2, 54.2, 25.08, []), (64.2, 40.0, 25.08, [14.2])])
+def test_a_figure_typed_back_is_no_other_spools_grams(printing, monkeypatch, why, first, then, rest, said):
+    """The card had 54.2 g for #229. Typed lower on the first Apply and back on the next, 10 g of #42's 25.08 g were on no
+    card any more, and in no line."""
+    p = _first(printing, monkeypatch, why, first)
+    had = p.used(229)
+    out = _post(p.at("15:14"), typed={229: then})
+    assert (p.used(229), p.card) == (round(had + then, 2), None), out
+    assert (p.rest or {}).get("unresolved_usage") == (rest and {"4": rest}), out
+    assert _said(p, LEFT) + _said(p, UNCHARGED) == said
+
+
+@WAITS
+@pytest.mark.parametrize("then, rest, said", [(54.2, 25.08, []), (44.2, 25.08, [10.0]), (79.28, None, []), (30.0, 25.08, [24.2])])
+def test_and_one_typed_lower_later(printing, monkeypatch, why, then, rest, said):
+    """The line said that 10 g weren't charged to any spool, too."""
+    p = _again(_waiting(printing, monkeypatch, why, 229), monkeypatch, why, 229, "15:12", 44.2)
+    had = p.used(229)
+    out = _post(p.at("15:14"), typed={229: then})
+    assert (p.used(229), p.card) == (round(had + then, 2), None), out
+    assert (p.rest or {}).get("unresolved_usage") == (rest and {"4": rest}), out
+    assert _said(p, LEFT) + _said(p, UNCHARGED) == said
+
+
+def _two_dry(p):
+    """Two toolheads changed at one stop: #42 had 5 g left on RCOI-5 and #231 4 g on RCOI-8, for the parts they printed."""
+    p.spool(42)["used_weight"] = 995.0
+    p.spool(231)["used_weight"] = 996.0
+    p.at("13:06").tick("PAUSED", 0.42).at("13:08").swap(229)
+    p.swap(300, pos=7)
+    return _end(p.at("13:14").tick("PRINTING", 0.42), "STOPPED")
+
+
+def test_grams_typed_for_a_spool_that_fails_twice_are_its_own_toolheads(printing, monkeypatch):
+    """RCOI-8's rest is typed for #300, which waits once more and is charged as the card shows it. The new card asked for
+    5.2 g of RCOI-8, all charged, and for too little of RCOI-5."""
+    p = _two_dry(printing)
+    had = p.used(300)
+    _failing(monkeypatch, 300)
+    assert _post(p.at("15:10"))["errors"]
+    own, rest = p.card["spools"][0]["grams"], p.card["left_by_head"]["7"]["grams"]
+    assert _post(p.at("15:12"), typed={300: round(own + rest, 2)})["errors"]
+    _failing(monkeypatch)
+    out = _post(p.at("15:14"))
+    assert p.used(300) == round(had + own + rest, 2) and p.rest["unresolved_usage"] == {"4": 25.08}, out
+
+
+@pytest.mark.parametrize("why", ["a line left", "every toolhead empty"])
+def test_a_line_typed_lower_for_a_spool_that_waits_and_then_in_full(printing, monkeypatch, why):
+    p = printing
+    p.spool(42)["used_weight"] = 995.0
+    print_deduct.weigh_stamps.note_charge(42, 895.0)                # another print's, so its Apply asks nothing
+    p.at("14:50").put(243, "CR-CT-2-R1")
+    picks = {"6": {243: 65.32}}
+    if why != "a line left":
+        p.put(42, "CR-CT-2-R1")
+        p.put(231, "CR-CT-2-R1")
+        picks.update({"4": {42: 84.28}, "7": {231: 21.9}})
+    _end(p, "STOPPED")
+    _failing(monkeypatch, 243)
+    assert _post(p.at("15:10"), picks)["errors"]
+    _failing(monkeypatch)
+    p.log.clear()
+    out = _post(p.at("15:12"), typed={243: 75.32})
+    assert (p.used(243), p.card) == (175.32, None) and p.rest["unresolved_usage"] == {"4": 79.28}, out
+    assert _said(p, UNCHARGED) == []
+
+
+def test_a_row_typed_higher_and_left_at_0_g_has_the_rest_too(printing, monkeypatch):
+    """The person said that #229 printed #42's 25.08 g as well. It was weighed after the print: the scale has them all."""
+    p = _again(_waiting(printing, monkeypatch, "held", 229), monkeypatch, "held", 229, "15:12", 79.28)
+    out = _apply(p.at("15:14"))
+    assert (p.card, p.rest, _said(p, LEFT), _said(p, UNCHARGED)) == (None, None, [79.28], []), out
+
+
+def test_a_write_that_landed_late_took_what_it_was_for(printing, monkeypatch):
+    """#229's 44.2 g were written after all. The 54.2 g typed then are 10 g more that nobody was charged."""
+    p = _first(printing, monkeypatch, "a write failed", 44.2)
+    p.spool(229)["used_weight"] = 54.2
+    out = _post(p.at("15:14"), typed={229: 54.2})
+    assert (p.used(229), p.card) == (54.2, None) and p.rest["unresolved_usage"] == {"4": 35.08}, out
+
+
+def test_a_line_typed_higher_has_the_rest_of_another(printing, monkeypatch):
+    p = printing
+    p.at("14:50").put(243, "CR-CT-2-R1")
+    p.spool(42)["used_weight"] = 940.0
+    _end(p, "STOPPED")
+    _failing(monkeypatch, 231)
+    assert _post(p.at("15:10"))["errors"] and p.card["left_by_head"]["4"]["grams"] == 24.28
+    _failing(monkeypatch)
+    out = _post(p.at("15:12"), {"6": {243: 99.6}})
+    assert (p.used(243), p.used(231), p.card, p.rest) == (199.6, 121.9, None, None), out
+
+
+def _uncharged_card_that_waits(p, monkeypatch):
+    """RCOI-5's 84.28 g are picked for #229, which has 20 g left, and its write fails: a row of 20 g, and a line of 64.28 g."""
+    p = _finished_with_no_spool_on(p, "RCOI-5")
+    p.spool(229)["used_weight"] = 980.0
+    _failing(monkeypatch, 229)
+    assert _post(p.at("15:10"), {"4": {229: 84.28}})["errors"] and p.rest["unresolved_usage"] == {"4": 64.28}
+    return p
+
+
+def test_a_toolheads_line_typed_on_its_row_is_asked_once_when_the_write_fails(printing, monkeypatch):
+    p = _uncharged_card_that_waits(printing, monkeypatch)
+    out = _post(p.at("15:12"), typed={229: 84.28})
+    assert out["errors"] and p.rest["unresolved_usage"] == {"4": 64.28}
+
+
+def test_a_toolheads_line_typed_on_its_row_is_charged_with_it(printing, monkeypatch):
+    """#229's record was corrected meanwhile, and has room for all of it."""
+    p = _uncharged_card_that_waits(printing, monkeypatch)
+    _failing(monkeypatch)
+    p.spool(229)["used_weight"] = 500.0
+    for clock in ("15:12", "15:14"):        # the first says that its weight changed since that write
+        out = _post(p.at(clock), typed={229: 84.28})
+    assert (p.used(229), p.rest) == (584.28, None), out
+
+
+# -- a toolhead's grams on two spools, and a spool the scale has a part of ---
+def _two_on_one(p):
+    """A cancelled print's card: #42's 30.08 g and #229's 54.2 g on RCOI-5. RCOI-7's spool had 4 g left for its 75.32."""
+    p.spool(243)["used_weight"] = 996.0
+    p.at("13:06").tick("PAUSED", 0.42).at("13:08").swap(229)
+    return _end(p.at("13:14").tick("PRINTING", 0.42), "STOPPED")
+
+
+@WAITS
+def test_grams_typed_for_the_other_spool_of_a_toolhead_are_that_toolheads(printing, monkeypatch, why):
+    """#42 is charged 20 g while #229 waits, and its other 10.08 g are typed for #229 then. They came off what the new card
+    asks for RCOI-7."""
+    p = _again(_two_on_one(printing), monkeypatch, why, 229, "15:10", {42: 20.0})
+    had = p.used(229)
+    out = _post(p.at("15:14"), typed={229: 64.28})
+    assert (p.used(229), p.card) == (round(had + 64.28, 2), None) and p.rest["unresolved_usage"] == {"6": 71.32}, out
+    assert _said(p, LEFT) + _said(p, UNCHARGED) == []
+
+
+@pytest.mark.parametrize("typed", [{42: 20.0, 229: 64.28}, {42: 40.08, 229: 44.2}])
+def test_and_when_both_waited(printing, monkeypatch, typed):
+    p = _two_on_one(printing)
+    _failing(monkeypatch, 42, 229)
+    assert _post(p.at("15:10"))["errors"]
+    _failing(monkeypatch)
+    p.log.clear()
+    had = {sid: p.used(sid) for sid in typed}
+    p.spool(42)["used_weight"] = had[42]
+    out = _post(p.at("15:12"), typed=typed)
+    assert p.rest["unresolved_usage"] == {"6": 71.32} and _said(p, UNCHARGED) == [], out
+
+
+def test_a_figure_put_right_on_a_toolhead_with_two_spools_leaves_nothing(printing, monkeypatch):
+    """RCOI-5's 84.28 g are typed as 101.14 for #229, whose write fails. Put right, all of them are charged, and the log
+    said that 16.86 g weren't."""
+    p = printing
+    p.at("13:06").tick("PAUSED", 0.42).at("13:08").swap(229, answer="not_sure")
+    p.at("13:14").tick("PRINTING", 0.42).at("14:50").put(229, "CR-CT-2-R1")
+    _end(p, "FINISHED")
+    _failing(monkeypatch, 229)
+    assert _post(p.at("15:10"), {"4": {229: 101.14}})["errors"]
+    _failing(monkeypatch)
+    p.log.clear()
+    out = _post(p.at("15:12"), typed={229: 84.28})
+    assert (p.used(229), p.card, p.rest, _said(p, UNCHARGED)) == (94.28, None, None, []), out
+
+
+@pytest.mark.parametrize("to, typed", [(231, 12.7), (300, 12.7), (231, 8.0)])
+def test_what_the_scale_had_of_a_row_is_said_when_the_rest_is_charged(printing, to, typed):
+    """#231 was weighed at a pause: its card fills in the 12.7 g it printed after that. The log had the charge alone, with no
+    word of the other 9.2. (Typed lower than the card shows, the rest of those is the person's own figure.)"""
+    p = printing
+    p.at("13:06").tick("PAUSED", 0.42).at("13:08").weigh(231, 800.0)
+    _end(p.at("13:14").tick("PRINTING", 0.42), "STOPPED").log.clear()
+    had = p.used(to)
+    out = app_module.app.test_client().post("/api/cancel_deduct/confirm", json={
+        "printer_name": INDX, "job_id": MAIN, "rev": p.card.get("rev", 0), "charges": [
+            {"row": r["sid"], "sid": r["sid"], "grams": r["grams"]} for r in p.card["spools"] if r["sid"] != 231]
+        + [{"row": 231, "sid": to, "grams": typed}]}).get_json()
+    assert (p.used(to), p.card, p.rest) == (round(had + typed, 2), None, None), out
+    assert (_said(p, LEFT), _said(p, UNCHARGED), out["left_in_shortfall_g"], out["shortfall_g"]) == ([9.2], [], 9.2, 9.2)
+    assert "uncharged on #231 Acme PETG (Gray)" in _shown(p.log[-1][1])
+    assert _shown(p.log[-1][1]).endswith("the scale counted what it had printed when it was weighed.")
+
+
+# -- what a Discard leaves ---------------------------------------------------
+def _discard(p):
+    return app_module.app.test_client().post("/api/cancel_deduct/dismiss", json={
+        "printer_name": INDX, "job_id": MAIN}).get_json()
+
+
+def test_a_spool_that_has_filament_left_isnt_said_to_have_hit_0_g(printing, monkeypatch):
+    """#229 had 10 g for its 54.2 g and its write failed. Discarded, the new card said that its record hit 0 g."""
+    printing.spool(229)["used_weight"] = 990.0
+    p = _waiting(printing, monkeypatch, "a write failed", 229)
+    _discard(p.at("15:12"))
+    cause = p.rest["shortfall_causes"]["4"]
+    assert p.rest["unresolved_usage"] == {"4": 69.28} and (cause["why"], cause["sid"], cause.get("sids")) == ("ran_out", 42, None)
+
+
+def test_and_with_no_other_spool_on_that_toolhead(printing, monkeypatch):
+    p = printing
+    p.spool(243)["used_weight"] = 990.0
+    _end(p.at("13:06").tick("PRINTING", 0.42), "STOPPED")
+    _failing(monkeypatch, 243)
+    assert _post(p.at("15:10"))["errors"]
+    p.log.clear()
+    _discard(p.at("15:12"))
+    assert p.rest["unresolved_usage"] == {"6": 65.32} and p.rest["shortfall_causes"]["6"]["why"] == "too_little"
+    assert "'s record had too little left on RCOI-7) — pick another" in _shown(p.log[-1][1])
+
+
+def test_a_small_rest_is_said_at_a_discard(printing, monkeypatch):
+    """Under 1 g opens no card."""
+    p = printing
+    p.spool(42)["used_weight"] = 916.32
+    _end(p.at("13:06").tick("PRINTING", 0.42), "STOPPED")
+    _failing(monkeypatch, 243)
+    assert _post(p.at("15:10"))["errors"] and p.card["left_by_head"]["4"]["grams"] == 0.6
+    p.log.clear()
+    _discard(p.at("15:12"))
+    assert p.rest is None
+    assert _shown(p.log[-1][1]).endswith("An earlier Apply had charged 105.58g, and 0.60g its spools couldn't take stay uncharged.")
+
+
 # -- any order of steps ------------------------------------------------------
 SPOOLS = (42, 229, 243, 231, 300)
-
-
-def _figure(row):
-    return row["grams"] + (row.get("taken_off") or {}).get("grams", 0)
 
 
 def _lines(card):
@@ -160,46 +407,58 @@ def _lines(card):
 
 
 def _carried(card):
-    return sum(w["grams"] for w in (card.get("left_by_head") or {}).values())
+    return {line: w["grams"] for line, w in (card.get("left_by_head") or {}).items()}
 
 
-def _to_settle(cards, least):
-    """(what the prints of these cards still miss, what the cards hold). A row typed higher that waits shows grams
-    that are also still nobody's: it counts at the `least` it showed ({(card, spool): grams}, kept up here)."""
-    missing = held = 0.0
-    seen = dict(least)
-    least.clear()
-    for card in cards:
-        rest, ask = sum(_lines(card).values()) + _carried(card), card.get("requested_total")
-        missing += (rest + sum(map(_figure, card["spools"])) if ask is None else
-                    ask - (card.get("applied_g") or 0) - (card.get("weighed_left_g") or 0))
-        for row in card["spools"]:
-            key = card["job_id"], row["sid"]
-            least[key] = min(_figure(row), seen.get(key, _figure(row)))
-            rest += least[key]
-        held += rest
-    return missing, held
+def _own(row):
+    """What the card's ask has for a row."""
+    return row.get("own_g", row["grams"])
 
 
-def _step(p, r, card, last):
-    """One Apply as the page posts it, its grams typed up, down or left as they are: (what was charged, the grams typed
-    above the card's figures, those typed below on a first Apply, whose ask is what is typed)."""
-    first, over, under = card.get("requested_total") is None, 0.0, 0.0
-    rows, picks = [], []
+def _missing(card):
+    """What the print of this card still misses. Once an Apply fixed the card's ask, every gram of that is somewhere on it."""
+    kept = sum(_lines(card).values()) + sum(_carried(card).values()) + sum(map(_own, card["spools"]))
+    if card.get("requested_total") is None:
+        return kept
+    rows = lambda key: sum(e["grams"] for e in card.get(key) or [])  # noqa: E731
+    told = (rows("rows_short") + sum((card.get("unplaced") or {}).values())
+            - rows("rows_over") - sum((card.get("overplaced") or {}).values()))
+    missing = card["requested_total"] - (card.get("applied_g") or 0) - (card.get("weighed_left_g") or 0)
+    assert abs(missing - kept - told) < 0.1, (missing, kept, told, card)
+    return missing
+
+
+def _asks_more(p, card):
+    """(the least, the most) that a later Apply added to what this card asks for: on a card that settled, no more than
+    what its first Apply was typed below its figures, and no less than what it was typed above them."""
+    now = next((c for c in (p.card, p.rest) if c and c["job_id"] == card["job_id"]), None)
+    if now:
+        return (now["requested_total"] - card["requested_total"],) * 2
+    off = (card.get("typed_off") or {}).values()
+    return sum(g for g in off if g < 0), sum(g for g in off if g > 0)
+
+
+def _step(p, r, card, last, how):
+    """One Apply as the page posts it, its grams typed up, down or left as they are: (what was charged, the least and the
+    most that the typing changed of the card's ask, the grams typed above all that the card had for them)."""
+    first, nudged, over = card.get("requested_total") is None, 0.0, 0.0
+    rest, rows, picks = _carried(card), [], []
     for row in card["spools"]:
-        fill = row.get("prefill", row["grams"])
-        g = round(r.choice([fill, fill, fill, fill, _figure(row), 0.3 * _figure(row), 0, _figure(row) + 25.08]), 2)
-        to = r.choice(SPOOLS) if r.random() < 0.1 and g <= _figure(row) else row["sid"]
+        own, fill = _own(row), row.get("prefill", row["grams"])
+        more = own + (25.08 if how == "too much" else rest.get(str(row["position"]), 0.0))
+        g = fill if first and how == "as shown" else round(
+            r.choice([fill, fill, fill, own, more, 0.3 * own, 0.6 * own, 0]), 2)
+        to = r.choice(SPOOLS) if r.random() < 0.1 else row["sid"]
         rows.append({"row": row["sid"], "sid": to, "grams": g})
-        over += max(0.0, g - _figure(row))
-        if first and not (row.get("weighed") and not g):
-            under += max(0.0, _figure(row) - g)
+        over += max(0.0, g - own)
+        if g or not row.get("weighed"):
+            nudged += min(g - fill, 0.0) + max(g - own, 0.0)        # between the two, the scale counted it: it is said
     for pos, line in _lines(card).items():
         if last or r.random() < 0.85:
-            g = round(line * r.choice([1, 1, 1, 0.4]), 2)
+            g = line if first and how == "as shown" else round(line * r.choice([1, 1, 1, 0.4]), 2)
             picks.append({"row": None, "sid": r.choice(SPOOLS), "position": int(pos), "grams": g})
-            if first and card.get("kind") != "no_spool":
-                under += line - g
+            if card.get("kind") != "no_spool" and pos not in (card.get("unresolved_sets") or {}):
+                nudged += g - line
     body = {"printer_name": INDX, "job_id": card["job_id"], "rev": card.get("rev", 0), "set_totals": _lines(card),
             "set_ack": {str(c["position"]): c["grams"] for c in picks}}
     charges = [c for c in rows + picks if c["grams"]]
@@ -210,26 +469,39 @@ def _step(p, r, card, last):
     else:
         body["updates"] = {}
     out = app_module.app.test_client().post("/api/cancel_deduct/confirm", json=body).get_json()
-    return sum(a["grams"] for a in out.get("applied") or []), over, under
+    if out.get("msg"):
+        return 0.0, 0.0, 0.0, 0.0       # refused: the card is as it was
+    return (sum(a["grams"] for a in out["applied"]), *((nudged, nudged) if first else _asks_more(p, card)),
+            0.0 if first else max(0.0, over - sum(rest.values())))
 
 
-@pytest.mark.parametrize("seed", range(80))
-def test_every_step_accounts_for_every_gram(p, monkeypatch, seed):
-    r = random.Random(seed)
+def _random_print(p, r):
+    """A print with some spools nearly empty, a change at a stop or none, and two toolheads empty at its end."""
     for sid in SPOOLS:
         if r.random() < 0.5:
             p.spool(sid)["used_weight"] = 1000.0 - r.choice([4.0, 18.5, 42.0])
     p.at("13:00").tick("PRINTING", 0.0).at("13:02").tick("PRINTING", 0.10).at("13:06").tick("PAUSED", 0.42).at("13:08")
     if r.random() < 0.7:
         p.swap(229, answer=r.choice(["came_off", "not_sure"]))
-    if r.random() < 0.4:
-        p.weigh(r.choice(SPOOLS), 300.0)
+
+
+def _ended(p, r):
     p.at("13:14").tick("PRINTING", 0.42).at("14:50")
     for sid in r.sample(SPOOLS, 2):
         p.put(sid, "CR-CT-2-R1")
     _end(p, r.choice(["FINISHED", "STOPPED"]))
+
+
+@pytest.mark.parametrize("seed", range(120))
+def test_every_step_accounts_for_every_gram(p, monkeypatch, seed):
+    """And with each card's first Apply as the card shows it, the whole review comes to what its first card asked for."""
+    r = random.Random(seed)
+    _random_print(p, r)
+    if r.random() < 0.4:
+        p.weigh(r.choice(SPOOLS), 300.0)
+    _ended(p, r)
     cards = lambda: [c for c in (p.card, p.rest) if c]  # noqa: E731
-    least, spare = {}, 0.0      # `spare`: grams typed above all its card held, more than its print misses
+    how, whole, found, spare = r.choice(["as shown", "as shown", "", "", "too much"]), sum(map(_missing, cards())), 0.0, 0.0
     for n in range(12):
         if not cards():
             break
@@ -242,12 +514,70 @@ def test_every_step_accounts_for_every_gram(p, monkeypatch, seed):
             _failing(monkeypatch)
         before = copy.deepcopy(cards())
         card = r.choice(before)
-        charged, over, under = _step(p, r, card, n > 8)
-        spare += max(0.0, over - _carried(card))
-        was, (missing, held) = _to_settle(before, least)[0], _to_settle(cards(), least)
-        now = charged + sum(_said(p, LEFT) + _said(p, UNCHARGED)) + missing
-        # A row weighed after the print, left at 0 g beside its own spool's pick that waits, is said by nothing.
-        mute = sum(_figure(x) for x in card["spools"] if (x.get("weighed") or {}).get("known_order"))
-        seen = (n, card, cards(), [_shown(m) for _c, m, _h in p.log])
-        assert was - under - mute - 0.1 <= now <= was + spare + 0.1, seen
-        assert held <= missing + spare + 0.1, seen
+        charged, least, most, over = _step(p, r, card, n > 8, how)
+        done = charged + sum(_said(p, LEFT) + _said(p, UNCHARGED))
+        found, spare = found + done, spare + over
+        more = done + sum(map(_missing, cards())) - sum(map(_missing, before))
+        assert least - 0.15 < more < most + spare + 0.15, (n, card, cards(), [_shown(m) for _c, m, _h in p.log])
+    if how == "as shown":
+        assert -0.3 < found + sum(map(_missing, cards())) - whole < spare + 0.3
+
+
+@pytest.mark.parametrize("seed", range(80))
+def test_what_is_typed_while_writes_fail_comes_to_nothing(p, monkeypatch, tmp_path, seed):
+    """A card whose spools' writes fail, with any figure typed meanwhile, comes out like one applied at once with what is
+    typed at last: what each spool is charged, and what is still asked about. (At last each toolhead has the grams that the
+    card first showed for it, on its spools as they were or shared out anew.)"""
+    r = random.Random(seed)
+    _random_print(p, r)
+    _ended(p, r)
+    first = p.card or p.rest
+    if first is None:
+        return
+    # What the card asks for first: its rows, and each line on a spool of its own.
+    asked = {row["sid"]: row["grams"] for row in first["spools"]}
+    free = r.sample([sid for sid in SPOOLS if sid not in asked], 5 - len(asked))
+    picks = dict(zip(free, _lines(first)))
+    if len(picks) < len(_lines(first)):
+        return
+    asked.update({sid: _lines(first)[pos] for sid, pos in picks.items()})
+    heads, wrong = {**{row["sid"]: str(row["position"]) for row in first["spools"]}, **picks}, {}
+    for line in dict.fromkeys(heads.values()):
+        one, *more = [sid for sid in asked if heads[sid] == line]
+        if more and r.random() < 0.6:
+            moved = round(0.4 * asked[one], 2)
+            asked[one], asked[more[0]] = round(asked[one] - moved, 2), round(asked[more[0]] + moved, 2)
+        wrong[line] = r.choice([(1, 0.3, 0.8), (1, 1.2, 1.5)])
+    # A spool with too little left has its last figure typed throughout: what it can't take is asked about as typed.
+    plenty = {sid for sid, g in asked.items() if 1000.0 - p.used(sid) > 1.6 * g}
+    files, spools = {f: f.read_bytes() for f in tmp_path.glob("*.json")}, copy.deepcopy(p.sm.records)
+
+    def play(steps):
+        for f in tmp_path.glob("*.json"):
+            f.unlink()
+        for f, was in files.items():
+            f.write_bytes(was)
+        p.sm.records.clear()
+        p.sm.records.update(copy.deepcopy(spools))
+        p.log.clear()
+        card, here = first, {**{row["sid"]: row["sid"] for row in first["spools"]}, **dict.fromkeys(picks)}
+        for n in range(steps + 4):
+            fails = [sid for sid in here if n < steps and r.random() < 0.6]
+            _failing(monkeypatch, *fails)
+            typed = {sid: round(r.choice(wrong[heads[sid]]) * g, 2) if sid in plenty.intersection(fails) else g
+                     for sid, g in asked.items()}
+            out = app_module.app.test_client().post("/api/cancel_deduct/confirm", json={
+                "printer_name": INDX, "job_id": card["job_id"], "rev": card.get("rev", 0), "set_totals": _lines(first),
+                "set_ack": {pos: typed[sid] for sid, pos in picks.items()},
+                "charges": [{"row": row, "sid": sid, "position": int(picks.get(sid, 0)), "grams": typed[sid]}
+                            for sid, row in here.items()]}).get_json()
+            card = p.card or p.rest
+            here = {row["sid"]: row["sid"] for row in (card or {}).get("spools") or []}
+            if not here:
+                break
+        rest = card or {}
+        return ({sid: p.used(sid) for sid in SPOOLS}, here, rest.get("unresolved_usage"),
+                {line: c["sid"] for line, c in (rest.get("shortfall_causes") or {}).items()}, _said(p, LEFT), _said(p, UNCHARGED)), out
+
+    late, out = play(r.randint(1, 3))
+    assert late == play(0)[0], out
