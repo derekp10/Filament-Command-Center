@@ -954,7 +954,7 @@
             })
             .catch(e => {
                 console.error(e);
-                _noAnswer(`${opts.box} slot ${opts.slot} was loaded into ${opts.toolhead}`, 'The grid shows what FCC has: look before you press it again.', e);
+                _noAnswer(`${opts.box} slot ${opts.slot} was loaded into ${opts.toolhead}`, `Look at what ${opts.toolhead} holds before you press it again.`, e);
                 _refreshAfterMove();
             });
     };
@@ -1018,7 +1018,7 @@
             })
             .catch(e => {
                 console.error(e);
-                _noAnswer(`the spool on ${opts.toolhead} was returned`, 'The grid shows what FCC has: look before you press it again.', e);
+                _noAnswer(`the spool on ${opts.toolhead} was returned`, `Look at what ${opts.toolhead} holds before you press it again.`, e);
                 _refreshAfterReturn(ctx);
             });
     };

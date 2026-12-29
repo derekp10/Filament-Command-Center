@@ -5,7 +5,7 @@ console.log("🚀 Loaded Module: DUPLICATE PICKER");
 //
 // payload: { legacy_id: string, candidates: [{id, remaining_weight, location,
 //            archived, filament_id, filament_name, material, vendor_name,
-//            color_hex, display}, ...] }
+//            color_hex, color, color_direction, display}, ...] }
 // opts.onSelect(spoolId, source): called when the user picks a spool with
 //                 "✓ Use selected" (source 'keyboard': a pick from the list is
 //                 no label scan), or scans a listed spool's own label (an
@@ -186,7 +186,7 @@ window.showLegacySpoolPicker = (payload, opts = {}) => {
                 type: 'spool',
                 display: c.display || `#${c.id}`,
             });
-            const ref = window.fccSpoolRef ? window.fccSpoolRef({ display: c.display, color: c.color_hex }) : null;
+            const ref = window.fccSpoolRef ? window.fccSpoolRef(c) : null;
             const words = (who) => `The label of ${who} is in the print queue${ok ? '' : ' already'}`;
             if (window.showToast) window.showToast(words(`#${c.id}`), ok ? 'success' : 'info', 4000,
                 ref ? { [c.id]: ref } : null);

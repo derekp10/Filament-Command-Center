@@ -974,6 +974,9 @@ def _resolve_legacy_spool_lookup(legacy_id):
             'material': fil.get('material') or '',
             'vendor_name': (fil.get('vendor') or {}).get('name') or '',
             'color_hex': fil.get('color_hex') or '',
+            # Its swatch's: every color of a multi-color filament.
+            'color': info.get('color') or '',
+            'color_direction': info.get('color_direction') or 'longitudinal',
             'display': info.get('text') or info.get('text_short') or f"Spool #{s.get('id')}",
         })
     return {'type': 'ambiguous', 'legacy_id': str(legacy_id), 'candidates': candidates}

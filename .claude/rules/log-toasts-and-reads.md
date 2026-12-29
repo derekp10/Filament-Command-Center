@@ -55,7 +55,7 @@ No field or file name, status code, `CMD:` code or word such as schema, cycle, c
 
 ## A change whose answer never came
 
-It may have landed, so it is never "failed" (Group 73's review: "Delete failed: Failed to fetch" was said of a spool that was gone). Its `catch` says `window.fccNoAnswer(whether, check, e)` (inv_core.js; `e`, what it caught: an error page is an answer that couldn't be read): "FCC didn't answer, so the page can't tell whether #42 was deleted. Close this and look for it before you try again." An answer that says no keeps its own words, and so does a 502 with `may_have_saved`. Where a longer sentence needs only the first half, `window.fccAnswerLost(e)`; the browser's own words ("Failed to fetch") are never shown. What the press changed is read again where the window can.
+It may have landed, so it is never "failed" (Group 73's review: "Delete failed: Failed to fetch" was said of a spool that was gone). Its `catch` says `window.fccNoAnswer(whether, check, e)` (inv_core.js; `e`, what it caught: an error page is an answer that couldn't be read): "FCC didn't answer, so the page can't tell whether #42 was deleted. Close this and look for it before you try again." An answer that says no keeps its own words, and so does a 502 with `may_have_saved`. Where a longer sentence needs only the first half, `window.fccAnswerLost(e)`; the browser's own words ("Failed to fetch") are never in a toast (a weigh-in's log line ends with them). What the press changed is read again where the window can.
 
 ## A display read says "couldn't read"
 

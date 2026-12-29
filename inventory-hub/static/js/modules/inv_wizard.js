@@ -4289,7 +4289,7 @@ window.wizardPromptNewChoice = (entityType, key) => {
         })
             .then(r => r.json())
             .then(data => {
-                if (!data.success) throw Object.assign(new Error(data.msg || 'Spoolman refused it.'), { refused: true });
+                if (!data.success) throw Object.assign(new Error(data.msg || `Spoolman refused it, so "${canonical}" wasn't added to the list.`), { refused: true });
                 handle.cleanup();
                 if (typeof showToast === 'function') {
                     showToast(`"${canonical}" added to the database.`, 'success', 3000);
@@ -4338,7 +4338,7 @@ window.wizardPromptNewChoice = (entityType, key) => {
             .catch(err => {
                 buttons.forEach(b => { b.disabled = false; });
                 if (typeof showToast === 'function') {
-                    showToast(err && err.refused ? `"${canonical}" wasn't added to the list: ${err.message}`
+                    showToast(err && err.refused ? err.message
                         : window.fccNoAnswer(`"${canonical}" was added to the list`, 'Press it again: FCC adds it only once.', err), 'error', 7000);
                 }
             });
@@ -4916,6 +4916,12 @@ window.wizardCommitSuggestedChoices = async (fPayload) => {
     return _wizCommitProfileChoice(fPayload);
 };
 
+// A refused one's own words name it and its list already, and end as a sentence here.
+const _wizAddRefused = (e, then) => {
+    const said = String(e.message || '').trim();
+    return `${said}${/[.!?…]$/.test(said) ? '' : '.'} Nothing was saved: ${then}`;
+};
+
 // Group 66.10 (call 6 (c); Derek, 2026-12-05): a tag chip marked new (a word of a page's
 // material that isn't one of his tags, put in from Edit Spool's list of Prusament's values
 // or the Add wizard's Make it a tag) joins Spoolman's list only at Save, before the filament
@@ -4939,11 +4945,11 @@ const _wizCommitNewTags = async (fPayload) => {
                     body: JSON.stringify({ entity_type: 'filament', key: 'filament_attributes', new_choice: v }),
                 });
                 const d = await r.json();
-                if (!r.ok || !d || d.success === false) throw Object.assign(new Error((d && (d.msg || d.error)) || `HTTP ${r.status}`), { refused: true });
+                if (!r.ok || !d || d.success === false) throw Object.assign(new Error((d && (d.msg || d.error)) || `Spoolman refused the tag "${v}"`), { refused: true });
                 if (field && Array.isArray(field.choices) && !field.choices.includes(v)) field.choices.push(v);
             } catch (e) {
-                const msg = `Couldn't add the tag "${v}" to Spoolman's list (${e && e.refused ? e.message : window.fccAnswerLost(e)}), `
-                    + 'so nothing was saved. Take its chip away, or Save again.';
+                const msg = e && e.refused ? _wizAddRefused(e, 'take its chip away, or Save again.')
+                    : window.fccNoAnswer(`the tag "${v}" is on Spoolman's list now`, 'Nothing else was saved. Take its chip away, or Save again.', e);
                 if (typeof showToast === 'function') showToast(`❌ ${msg}`, 'error', 7000);
                 const status = document.getElementById('wiz-status-msg');
                 if (status) status.innerText = msg;
@@ -4973,7 +4979,7 @@ const _wizCommitProfileChoice = async (fPayload) => {
             body: JSON.stringify({ entity_type: 'filament', key: _PROFILE_KEY, new_choice: sent }),
         });
         const d = await r.json();
-        if (!r.ok || !d || d.success === false) throw Object.assign(new Error((d && (d.msg || d.error)) || `HTTP ${r.status}`), { refused: true });
+        if (!r.ok || !d || d.success === false) throw Object.assign(new Error((d && (d.msg || d.error)) || `Spoolman refused the slicer profile "${sent}"`), { refused: true });
         const field = _profileField();
         if (field && Array.isArray(field.choices) && !field.choices.includes(sent)) field.choices.push(sent);
         // A choice now: its option is an ordinary one.
@@ -4983,8 +4989,8 @@ const _wizCommitProfileChoice = async (fPayload) => {
         if (s && s.value === sent) s.isNew = false;
         return true;
     } catch (e) {
-        const msg = `Couldn't add the slicer profile "${sent}" to Spoolman's list (${e && e.refused ? e.message : window.fccAnswerLost(e)}), `
-            + `so nothing was saved. Pick a profile from the list, or Save again.`;
+        const msg = e && e.refused ? _wizAddRefused(e, 'pick a profile from the list, or Save again.')
+            : window.fccNoAnswer(`the slicer profile "${sent}" is on Spoolman's list now`, 'Nothing else was saved. Pick a profile from the list, or Save again.', e);
         if (typeof showToast === 'function') showToast(`❌ ${msg}`, 'error', 7000);
         const status = document.getElementById('wiz-status-msg');
         if (status) status.innerText = msg;
@@ -7058,7 +7064,7 @@ const _wizardSubmitInner = async () => {
         // R4W1: "Save again" made the spools, and in New Manual Form the filament, twice):
         // the other session's words, and Create waits for a change, as after a success.
         let said;
-        if (!posted) said = `Frontend Error: ${why}. Nothing was sent.`;
+        if (!posted) said = `This page hit an error (${why}), so nothing was sent.`;
         else if (editAtSave) {
             said = answered
                 ? `FCC answered the Save, but this page hit an error showing it (${why}): open the spool again to check it.`
@@ -7191,7 +7197,7 @@ window.openCloneWizard = async (spoolId) => {
         .then(d => {
             if (!mine()) return;
             if (!d || !d.filament) {
-                document.getElementById('wiz-status-msg').innerHTML = '<span class="text-danger">Failed to fetch clone data.</span>';
+                document.getElementById('wiz-status-msg').innerHTML = `<span class="text-danger">Couldn't copy spool #${_wizEsc(spoolId)}: close this window and try again.</span>`;
                 return;
             }
 
@@ -7262,7 +7268,7 @@ window.openCloneWizard = async (spoolId) => {
         .catch(err => {
             if (!mine()) return;
             console.error("Clone Wizard Error:", err);
-            document.getElementById('wiz-status-msg').innerHTML = '<span class="text-danger">Failed to connect for clone.</span>';
+            document.getElementById('wiz-status-msg').innerHTML = `<span class="text-danger">Couldn't copy spool #${_wizEsc(spoolId)}: close this window and try again.</span>`;
             document.getElementById('btn-wiz-submit').disabled = false;
         })
         .finally(() => { if (mine()) wizardState.prefilling = null; });
@@ -7290,7 +7296,7 @@ window.openNewSpoolFromFilamentWizard = async (filamentId) => {
         .then(d => {
             if (!mine()) return;
             if (!d || !d.id) {
-                document.getElementById('wiz-status-msg').innerHTML = '<span class="text-danger">Failed to fetch filament data.</span>';
+                document.getElementById('wiz-status-msg').innerHTML = `<span class="text-danger">Couldn't read filament #${_wizEsc(filamentId)}: close this window and try again.</span>`;
                 return;
             }
 
@@ -7337,7 +7343,7 @@ window.openNewSpoolFromFilamentWizard = async (filamentId) => {
         .catch(err => {
             if (!mine()) return;
             console.error("New Spool from Filament Wizard Error:", err);
-            document.getElementById('wiz-status-msg').innerHTML = '<span class="text-danger">Failed to connect.</span>';
+            document.getElementById('wiz-status-msg').innerHTML = `<span class="text-danger">Couldn't read filament #${_wizEsc(filamentId)}: close this window and try again.</span>`;
             document.getElementById('btn-wiz-submit').disabled = false;
         })
         .finally(() => { if (mine()) wizardState.prefilling = null; });
@@ -7375,7 +7381,7 @@ window.openEditWizard = async (spoolId) => {
                 // Fix review 5 (VP5): no Save on a form that never loaded (see the catch).
                 wizardState.editLoadFailed = true;
                 submitBtn.disabled = true;
-                document.getElementById('wiz-status-msg').innerHTML = '<span class="text-danger">Failed to fetch spool data: '
+                document.getElementById('wiz-status-msg').innerHTML = `<span class="text-danger">Couldn't read spool #${_wizEsc(spoolId)}: `
                     + 'close this window and open Edit Spool again.</span>';
                 return;
             }
@@ -7616,7 +7622,7 @@ window.openEditWizard = async (spoolId) => {
             // and spool. Opening the wizard again starts afresh.
             wizardState.editLoadFailed = true;
             submitBtn.disabled = true;
-            document.getElementById('wiz-status-msg').innerHTML = '<span class="text-danger">Failed to connect for edit: '
+            document.getElementById('wiz-status-msg').innerHTML = `<span class="text-danger">Couldn't read spool #${_wizEsc(spoolId)}: `
                 + 'close this window and open Edit Spool again.</span>';
         })
         .finally(() => { if (mine()) wizardState.prefilling = null; });

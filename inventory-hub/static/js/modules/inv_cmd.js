@@ -3188,7 +3188,8 @@ window.promptPrusamentMatched = (res, readAt = Date.now()) => {
                 updateBtn.textContent = "Use Prusament's temperatures";
             }
         }).catch((e) => {
-            showToast(window.fccNoAnswer('the temperatures were changed', 'Press it again: it sends them again.', e), 'error', 7000);
+            showToast(window.fccNoAnswer('the temperatures were changed',
+                ov.isConnected ? 'Press it again: it sends them again.' : 'Open the filament to see.', e), 'error', 7000);
             updateBtn.disabled = false;
             updateBtn.textContent = "Use Prusament's temperatures";
         });

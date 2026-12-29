@@ -102,7 +102,7 @@ const openSpoolDetails = (id, silent = false) => {
             // -----------------------
 
             // Group 67.1: the route says why in `error` (no such spool, or FCC couldn't read it).
-            if (!d || !d.id) { showToast((d && d.error) || "Details Data Missing!", "error", 7000); return; }
+            if (!d || !d.id) { showToast((d && d.error) || `Couldn't read spool #${id}. Try again in a moment.`, 'error', 7000); return; }
 
             // --- 1. Basic Info ---
             const fil = d.filament || {}; // Safe access
@@ -306,7 +306,7 @@ const openSpoolDetails = (id, silent = false) => {
 
             if (!silent && modals.spoolModal) modals.spoolModal.show();
         })
-        .catch(e => { if (!silent) setProcessing(false); console.error(e); showToast("Err: " + (e.message || "Catch Exception"), "error"); });
+        .catch(e => { if (!silent) setProcessing(false); console.error(e); showToast(`Couldn't read spool #${id}. Try again in a moment.`, 'error', 7000); });
 };
 
 const openFilamentDetails = (fid, silent = false) => {
@@ -333,7 +333,7 @@ const openFilamentDetails = (fid, silent = false) => {
                 // answer as the last says nothing more, as the spool window's does: a
                 // filament FCC couldn't read raised a 7 s toast at every heartbeat.
                 if (silent && skipInfoRender) return;
-                showToast((d && d.error) || "Filament Data Missing!", "error", 7000);
+                showToast((d && d.error) || `Couldn't read filament #${fid}. Try again in a moment.`, 'error', 7000);
                 return;
             }
 
@@ -682,7 +682,7 @@ const openFilamentDetails = (fid, silent = false) => {
                 if (!silent && modals.filamentModal) modals.filamentModal.show();
             }
         })
-        .catch(e => { if (!silent) setProcessing(false); console.error(e); showToast("Connection/Data Error", "error"); });
+        .catch(e => { if (!silent) setProcessing(false); console.error(e); showToast(`Couldn't read filament #${fid}. Try again in a moment.`, 'error', 7000); });
 };
 
 // --- Group 67.2: a filament's spool list FCC couldn't read -----------------
@@ -1642,7 +1642,9 @@ window.fccForceMove = (spoolId, newLoc, locs, opts = {}) => {
                     + `${res.auto_deployed_to ? ` → ${res.auto_deployed_to}` : ''}${tail}`, 'success', 4000);
             } else {
                 const it = _shown.spool;
-                showToast((opts && opts.doneToast) || `✅ #${spoolId} → ${newLoc || 'Unassigned'}`, 'success', undefined,
+                // A box that feeds a toolhead loads it: both are named, as above.
+                showToast(`${(opts && opts.doneToast) || `✅ #${spoolId} → ${newLoc || 'Unassigned'}`}`
+                    + `${res.auto_deployed_to ? ` → ${res.auto_deployed_to}` : ''}`, 'success', undefined,
                     it && it.id === String(spoolId) ? { [it.id]: it } : null);
             }
             const notDeployed = (res.auto_deploy_skipped || {})[String(spoolId)];
@@ -2520,6 +2522,8 @@ const _askArchiveEmptyWeight = async (spoolId, filamentId, prefillWeight = null,
                     document.dispatchEvent(new CustomEvent('vendor:updated', { detail: {
                         id: String(vendorId),
                         vendor: vd.vendor || Object.assign({}, fil.vendor || {}, { empty_spool_weight: n }) } }));
+                } else if (vd && vd.may_have_saved) {
+                    showToast(`Saved on the filament. FCC can't tell whether it is ${vendorName}'s default now too: open the manufacturer (✏️) to see.`, 'warning', 7000);
                 } else {
                     showToast(`Saved on the filament, but not as ${vendorName}'s default: ${(vd && (vd.error || vd.msg)) || 'Spoolman refused it.'}`, 'warning', 7000);
                 }
@@ -5527,7 +5531,9 @@ document.addEventListener('vendor:created', (e) => {
                 setStatus(`${results.length} matches: pick one to see it.`);
             })
             .catch(e => {
-                setStatus(`Error: ${e.message || e}`);
+                console.error(e);
+                // The search's own refusal is an Error; no answer, or a page, is any other.
+                setStatus(e && e.constructor === Error ? e.message : `${window.fccAnswerLost(e)}. Search again in a moment.`);
             });
     };
 
