@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 import sys
 import threading
+import time
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -2962,7 +2963,7 @@ def test_a_weighed_row_whose_spool_failed_on_another_line_is_still_named(stamps,
     the print ended and left at 0 g, was never named because #200's pick for XL-2 failed).
     The failed Apply names it once; the retry charges XL-2's 3.60 g."""
     rig = ThreeHeadsOverHTTP(loaded={200: ("XL-1", 100.0)})
-    end = _end_read(rig)
+    end = dict(_end_read(rig), at_s=time.time() - 120)      # weighed after it, and before the Apply that fails
     rig.sm.records["spool"][200]["used_weight"] = 130.0
     stamps.note(200, "the Quick-Weigh", at=end["at_s"] + 60)
     rec, rows = _three_head_cancel_card(rig, end)
