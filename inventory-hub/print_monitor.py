@@ -2173,13 +2173,19 @@ def _may_have_printed(change, now):
     return since is not None and now - float(since) > _AT_ONCE_S
 
 
+def _of_that_stop(change):
+    """Whether a change is of the stop it was noted about, whatever came since: one noted there, or just
+    after the print went on from it."""
+    return change['where'] == 'pause' or (change['where'] == 'last_pause' and float(change['noted_at'])
+                                          - float(change['back_at']) <= _AT_ONCE_S)
+
+
 def _stop_since(entry, change, captured=None, here=None):
     """The stop the print came to after a change scanned as it ran ({progress, at, runout, back_at}):
     the one a resume recorded it at (`captured`), the one it stands at (`here`, a _change_cut, when
-    the monitor hasn't looked at it yet), or the last it went on from; else None. One scanned just
-    after the print went on from a stop is that stop's, whatever came since."""
+    the monitor hasn't looked at it yet), or the last it went on from; else None."""
     noted = float(change['noted_at'])
-    if change['where'] == 'pause' or change['where'] == 'last_pause' and noted - float(change['back_at']) <= _AT_ONCE_S:
+    if _of_that_stop(change):
         return None
     if entry.get('paused_at') is not None:
         here = {'progress': max(float(entry.get(k) or 0.0) for k in ('progress', 'pause_progress')),
@@ -2633,14 +2639,14 @@ def _put_down_weighed(entry):
 def _record_answer(entry, change, answer, now):
     """Put a "came_off" or "out_of_date" answer on the print. Returns {before, after (the
     head's record, for Undo), since (the point an "out_of_date" one's new spool counts from,
-    None for the start), weighed (FCC's weighing of that spool since then), unsure (the print had
-    stopped again, so FCC can't tell at which stop its old spool came off)}, or None when the
-    record no longer names the spool the question was about."""
+    None for the start), weighed (FCC's weighing of that spool since then), unsure (why FCC can't
+    tell at which stop its old spool came off: _at_which_stop)}, or None when the record no longer
+    names the spool the question was about."""
     pos, to_sid = change['position'], change['to_sid']
     captured = _captured_change(entry, change)
     if not _has_old_spool(entry, change):
         return None
-    before, put, weighed, held, unsure = _head_record(entry, pos), [], None, {}, False
+    before, put, weighed, held, unsure = _head_record(entry, pos), [], None, {}, None
     events = [ev for ev in entry.get('swap_log') or [] if ev is not captured]
     if answer == 'came_off':
         event = _answered_swap(entry, change, captured, now)
@@ -2680,8 +2686,16 @@ def _record_answer(entry, change, answer, now):
 
 
 def _at_which_stop(entry, change, captured):
-    """Whether "it came off here" leaves open at which stop: the one `change` was noted about, or one since."""
-    return change['where'] == 'last_pause' and _stop_since(entry, change, captured) is not None
+    """Why "it came off here" leaves open at which stop (the one `change` was noted about, or one since, which
+    FCC may have missed), in a person's words; None when it doesn't."""
+    if change['where'] != 'last_pause' or _of_that_stop(change):
+        return None
+    if _stop_since(entry, change, captured) is not None:
+        return "The print has stopped again since FCC asked"
+    if (int(entry.get('misses') or 0) >= _LOST_AFTER_MISSES
+            or float((entry.get('unseen_run') or {}).get('back_at') or 0) > float(change['noted_at'])):
+        return "FCC lost sight of the print since it asked"
+    return None
 
 
 def _can_still_settle(entry, ev):
@@ -2706,7 +2720,7 @@ def _asks_anyway(entry, change):
     return None
 
 
-def _answer_words(change, answer, since=None, anyway=None, weighed=None, unsure=False):
+def _answer_words(change, answer, since=None, anyway=None, weighed=None, unsure=None):
     """What an answer means for the print: (its toast's words, its Activity Log line's, which
     go on to what FCC does with it). A split or a charge is promised only while FCC reads
     print files (Group 68), and none when the print's review asks whatever this answer says
@@ -2735,7 +2749,7 @@ def _answer_words(change, answer, since=None, anyway=None, weighed=None, unsure=
                     f"{at}, while it was on {head}, so {asks} how much of this print that counted.")
     elif change.get('lost') or unsure:
         said = f"{head}: {old} came off during job {job}, and {new} is on it now."
-        then = ((" The print has stopped again since FCC asked, so it can't tell at which stop" if unsure else
+        then = ((f" {unsure}, so it can't tell at which stop" if unsure else
                  " FCC couldn't see the printer then, so it can't tell where")
                 + (f": {asks} how to split {head}'s grams." if charges else "."))
     else:
@@ -2813,7 +2827,8 @@ def take_back_head_change(printer_name, job_id, key):
     answer), "taken_back" (the head's record is what it was before the answer; a swap the
     resume had recorded stays, with no answer), "open_again" (the move was taken for a wrong scan
     put right, and the change it closed waits again), or "review" (the record has moved on since,
-    so the answered swap loses its mark and the print's review asks). A change that stood for
+    so the answered swap loses its mark and the print's review asks; "changed_again" for such a
+    scan, which nobody told FCC anything about). A change that stood for
     an earlier one (`instead_of`) leaves that one waiting again. None when that print is over,
     or FCC knows no such change. Never raises: the spools are already put back."""
     try:
@@ -2851,7 +2866,7 @@ def take_back_head_change(printer_name, job_id, key):
                     if stood and _open_change(entry, pos) is None:
                         _stand_for(entry, stood, dict(stood, **stood['instead_of']))
                 else:
-                    out = 'review'
+                    out = 'changed_again' if done['answer'] == 'slip' else 'review'
                     _keep_swaps(entry, [{k: v for k, v in ev.items() if k not in ('asked', 'asked_at')}
                                         if ev.get('key') == key else ev for ev in entry.get('swap_log') or []])
                 entry['print_answers'] = {k: v for k, v in entry['print_answers'].items() if k != key}
@@ -2875,8 +2890,9 @@ def taken_back_words(outcome, toolhead, job_id):
         return [f"FCC forgot what you told it about {toolhead} for job {job_id}."]
     if outcome == 'open_again':
         return [f"{toolhead}'s change in job {job_id} is open again{_so_its_review_asks()}."]
-    if outcome == 'review':
-        return [f"{toolhead} changed again during job {job_id}, so FCC can't take back all you told it about it"
+    if outcome in ('review', 'changed_again'):
+        told = "" if outcome == 'changed_again' else ", so FCC can't take back all you told it about it"
+        return [f"{toolhead} changed again during job {job_id}{told}"
                 + {"all": ": the print's review asks.",
                    "cancelled": ": the print's review asks, if it is cancelled."}.get(_asks_about(), ".")]
     return []
