@@ -2947,7 +2947,9 @@ def _off_and_on(swap_log):
     printed nothing, so when it left its head before still stands. None for a swap that comes late: a
     head left empty as its spool went to another one gets its own swap only when the next spool goes
     on, and where that spool is by then the swap doesn't say. Its row's own stretches do (_row_doubt,
-    _row_mark). `on`: the last on each head, and a spool on the last it went on."""
+    _row_mark). `on`: the last each head got, as the split has it, and of two heads that got one spool,
+    the later. (A spool moved to another head, its label then read on the old one by mistake and put
+    right, was on neither: its card said the scale had counted what it printed after that.)"""
     went, fed = {}, {}          # the head each spool was put on last, and the spool each head got last
     for stop in _by_stop(swap_log):
         off, on, came = {}, {}, set()
@@ -2958,11 +2960,11 @@ def _off_and_on(swap_log):
                 # One FCC read on that head after another spool went on it is no late one.
                 off[sid] = None if went.get(sid, pos) != pos and fed.get(pos, sid) == sid else ev
             came.add((new, pos))
-            # A weighing's own mark (a spool to itself) says it was on `pos`, not that it left another head.
-            on = {**{p: e for p, e in on.items() if str(e.get('to_sid')) != new or _same_spool(ev)}, pos: ev}
-        went.update({str(ev.get('to_sid')): pos for pos, ev in on.items()})
-        fed.update({_norm_pos(ev.get('position')): str(ev.get('to_sid')) for ev in stop})
-        yield off, {str(ev.get('to_sid')): ev for ev in on.values()}
+            on[pos] = ev
+        there = {str(ev.get('to_sid')): ev for ev in sorted(on.values(), key=_swap_seq)}
+        went.update({sid: _norm_pos(ev.get('position')) for sid, ev in there.items()})
+        fed.update({pos: str(ev.get('to_sid')) for pos, ev in on.items()})
+        yield off, there
 
 
 def _swap_left_at(swap_log):
