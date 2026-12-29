@@ -33,7 +33,7 @@ if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
 }
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
-$program = @('fcc-label-helper.ps1', 'fcc-label-tray.cs', 'fcc-label-setup.ps1')
+$program = @('fcc-label-helper.ps1', 'fcc-label-tray.cs', 'fcc-label-setup.ps1', 'FCC label helper.cmd')
 $beside = @('fcc-label-helper.json', 'fcc-label-helper.version', 'FCC label helper.ico', 'helper.log', 'helper.old.log', 'described.txt')
 # The tests' own place (never this PC's real folders), with the helper unseen.
 $testRoot = if ($env:FCC_LABEL_HELPER_UNSEEN -eq '1') { [string]$env:FCC_LABEL_HELPER_ROOT } else { '' }

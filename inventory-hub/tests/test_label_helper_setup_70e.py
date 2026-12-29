@@ -14,6 +14,7 @@ import base64
 import os
 import re
 import sys
+from urllib.parse import unquote
 
 import pytest
 
@@ -82,9 +83,10 @@ def test_the_line_fetches_a_text_with_this_fccs_address_and_no_token(client):
     assert "takes the place of the label helper this PC has, if any" in text
     # What it installs, to read first: each address it names answers that file.
     named = re.findall(rf"{re.escape(FCC)}(/api/label_helper/files/\S+)", text)
-    assert [os.path.basename(n) for n in named] == ["fcc-label-setup.ps1", "fcc-label-helper.ps1", "fcc-label-tray.cs"]
-    for n in named:
-        assert _get(client, n).get_data(as_text=True) == label_helper_files.as_text(os.path.basename(n))
+    files = [unquote(os.path.basename(n)) for n in named]
+    assert sorted(files) == sorted(label_helper_files.FILES), "each file it installs, and no other"
+    for n, name in zip(named, files):
+        assert _get(client, n).get_data(as_text=True) == label_helper_files.as_text(name)
 
 
 @pytest.mark.parametrize("base,forwarded,want", [
