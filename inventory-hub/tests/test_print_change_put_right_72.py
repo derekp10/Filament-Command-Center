@@ -10,6 +10,7 @@ from __future__ import annotations
 import pytest
 
 import print_deduct
+import print_monitor
 from test_print_change_deduct_72 import (  # noqa: F401  (the fixtures)
     AT, INDX, _finish, _isolated, p, ran_out)
 
@@ -30,6 +31,53 @@ def _put_right(p, wrong, order, told):
         change = p.load(229 if pos == 4 else 243, pos)
         if pos == 4 or told:
             p.answer(change, "came_off" if pos == 4 else told)
+
+
+def _undo(p, change, back):
+    """Undo Last Move of `change`'s scan: `back` is on RCOI-5 again."""
+    p.put(change["to_sid"], "CR-CT-2-R1")
+    p.put(back, "RCOI-5")
+    return print_monitor.take_back_head_change(INDX, change["job_id"], change["key"])
+
+
+@pytest.mark.parametrize("stops", [1, 2])
+@pytest.mark.parametrize("looks", [1, 2], ids=["undone at once", "read by FCC first"])
+@pytest.mark.parametrize("end", ["FINISHED", "STOPPED"])
+def test_a_label_read_just_before_a_stop_and_undone_at_it_changed_nothing(p, stops, looks, end):
+    """The heads read at the stop have #229, and the resume's have #42: that was recorded as a change, and a print whose
+    spools never changed got a card with empty boxes."""
+    p.spool(42)["used_weight"] = 0.0
+    p.at("13:00").tick("PRINTING", 0.10)
+    if stops == 2:
+        p.at("13:06").tick("PAUSED", 0.42).at("13:09").tick("PRINTING", 0.42)
+    at = 0.70 if stops == 2 else 0.42
+    p.figures[0.69] = {4: 57.0, 6: 52.0, 7: 15.0}
+    p.at("13:39").tick("PRINTING", at - 0.01).at("13:39:30")
+    change = p.load(229)
+    p.at("13:39:40").tick("PRINTING", at - 0.01).at("13:40").tick("ATTENTION", at)
+    if looks == 2:
+        p.at("13:40:10").tick("ATTENTION", at)
+    assert _undo(p.at("13:41"), change, 42) == "dropped"
+    p.at("13:41:10").tick("ATTENTION", at).at("13:45").tick("PRINTING", at)
+    if end == "FINISHED":
+        _finish(p)
+        assert (p.used(42), p.used(229), p.card, p.rest) == (84.28, 10.0, None, None), p.card
+    else:
+        p.usage = {4: 67.0, 6: 60.0, 7: 17.0}
+        p.at("13:55").tick("STOPPED", 0.80)
+        assert [(r["sid"], r["grams"]) for r in p.card["spools"]] == [(42, 67.0), (243, 60.0), (231, 17.0)], p.card
+
+
+def test_undone_long_after_it_was_read_the_review_still_asks(p):
+    """#229 goes on at 42% and its label is read at 13:20. Undone at the run-out at 70%, FCC can't know that it printed nothing."""
+    p.spool(42)["used_weight"] = 0.0
+    p.at("13:00").tick("PRINTING", 0.10).at("13:06").tick("PAUSED", 0.42).at("13:09").tick("PRINTING", 0.42)
+    change = p.at("13:20").tick("PRINTING", 0.50).load(229)
+    p.at("13:39").tick("PRINTING", 0.69).at("13:40").tick("ATTENTION", 0.70)
+    _undo(p.at("13:41"), change, 42)
+    p.at("13:41:10").tick("ATTENTION", 0.70).at("13:45").tick("PRINTING", 0.70)
+    _finish(p)
+    assert p.used(42) == 0.0 and p.card["unresolved_usage"] == {"4": 84.28}
 
 
 def _rows(p, card=None):

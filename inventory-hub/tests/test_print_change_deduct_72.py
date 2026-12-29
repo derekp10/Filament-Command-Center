@@ -171,7 +171,8 @@ class Print:
         for r in off:
             self.put(r["id"], "CR-CT-2-R1")
         self.put(sid, head)
-        return print_monitor.note_head_change(INDX, head, pos, spoolman_api.get_spool(sid), off)
+        change = print_monitor.note_head_change(INDX, head, pos, spoolman_api.get_spool(sid), off)
+        return change if change and change.get("asks", True) else None      # what the page asks about
 
     def answer(self, change, answer="came_off"):
         out = print_monitor.answer_head_change(INDX, change["job_id"], change["key"], answer)

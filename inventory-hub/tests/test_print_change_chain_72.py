@@ -146,6 +146,32 @@ def test_an_undone_scan_and_its_answer_leave_the_print_as_it_was(desk):
     assert (p.used(42), p.used(229), p.card, p.rest) == (984.28, 10.0, None, None)
 
 
+@pytest.mark.parametrize("then, rows", [(None, (30.08, 54.2)), (42, (56.36, 27.92))])
+def test_a_slip_that_is_undone_opens_the_change_it_closed(desk, then, rows):
+    """#229 goes on at the run-out, its question closed. The print goes on, #42's label is read onto RCOI-5 by mistake (a
+    scan put right, for FCC), and that is undone. FCC had forgotten #229's change: with #42 on again from the stop
+    at 70%, it was charged what #229 printed too, with no card."""
+    p = desk.p
+    desk.scan(229)
+    p.at("13:09").tick("PRINTING", 0.42)
+    p.at("13:11")
+    assert "print_changes" not in desk.scan(42, confirmed_toolheads=["RCOI-5"])["smart_move"] and p.said("as a slip")
+    asked = desk.post("/api/undo")
+    assert asked["requires_confirm"] and "FCC also forgets" not in asked["msg"], asked
+    done = desk.post("/api/undo", confirm=True, undo_id=asked["undo_id"], restore=asked["restore"],
+                     confirmed_toolheads=["RCOI-5"])
+    assert done["success"] and "RCOI-5's change in job 1142 is open again, so its review asks when the print ends." in done["msg"], done
+    assert at(p)[1] == "RCOI-5"
+    p.at("13:40").tick("PAUSED", 0.70)
+    if then:
+        p.at("13:42")
+        desk.answer(desk.scan(then), "came_off")
+    p.at("13:45").tick("PRINTING", 0.70)
+    desk.finish()
+    assert (p.used(42), p.used(229), p.ledger) == (962.2, 10.0, None)
+    assert tuple(r["grams"] for sid in (42, 229) for r in p.card["spools"] if r["sid"] == sid) == rows, p.card["spools"]
+
+
 def test_fcc_restarted_after_the_answer_still_charges_both(desk):
     p = desk.p
     desk.answer(desk.scan(229), "came_off")

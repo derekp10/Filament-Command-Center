@@ -121,8 +121,9 @@ class Rig:
         off = self.heads.get(pos)
         residents = [] if off is None else [_record(off, used=self.used.get(off, 0.0))]
         self.heads[pos] = sid
-        return print_monitor.note_head_change(
+        change = print_monitor.note_head_change(
             "XL", HEAD[pos], pos, _record(sid, used=self.used.get(sid, 0.0)), residents)
+        return change if change and change.get("asks", True) else None      # what the page asks about
 
     def answer(self, change, answer):
         return print_monitor.answer_head_change("XL", change["job_id"], change["key"], answer,
