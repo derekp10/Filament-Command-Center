@@ -2322,14 +2322,16 @@ OTHERS = f"{SNOW}, #231 Acme PETG (Gray) and #243 Acme PETG (Black) weren't char
 
 @pytest.mark.parametrize("what, words", [
     ("weighed since it came off", f" {OTHERS}: weigh the ones this print used."),
+    ("weighed since the print ended", f" {WHITE} was charged 30.1g; #231 Acme PETG (Gray) and #243 Acme PETG (Black) "
+                                      "weren't charged: weigh the ones this print used."),
     ("another print's charge", f" {WHITE}, {OTHERS}: weigh the ones this print used."),
     ("a write nobody noted", f" {WHITE} was charged 30.1g; {OTHERS}: weigh the ones this print used."),
     ("Spoolman still starting", " #42 was charged 30.1g; #229, #231 and #243 weren't charged, as far as FCC can tell: "
                                 "weigh the ones this print used."),
 ])
 def test_a_cut_off_charges_line_tells_a_charge_from_anything_else(swapped, monkeypatch, what, words):
-    """A weighing of #42 read as a charge of its grams, another print's 10 g kept it off the list to weigh,
-    and with Spoolman still starting after a power cut the line named no spool at all."""
+    """A weighing read as a charge of its grams, another print's 10 g kept #42 off the list to weigh, and
+    with Spoolman still starting after a power cut the line named no spool at all."""
     monkeypatch.setattr(print_monitor, "_ABANDONED_COMPLETIONS", set())
     p, real, note = swapped, print_deduct._charge_part, weigh_stamps.note_charge
     p.at("13:30")
@@ -2350,6 +2352,8 @@ def test_a_cut_off_charges_line_tells_a_charge_from_anything_else(swapped, monke
     with pytest.raises(_Killed):
         p.tick("FINISHED", 1.0)
     monkeypatch.setattr(weigh_stamps, "note_charge", note)
+    if what == "weighed since the print ended":
+        p.at("15:10").weigh(229, 900.0)
     down = requests.exceptions.ConnectionError("refused")
     with patch.object(spoolman_api.requests, "get", side_effect=down if what == "Spoolman still starting" else p.sm.get):
         print_monitor._process_pending_cancel_fetches({INDX: {"state": "IDLE"}}, "http://fb")

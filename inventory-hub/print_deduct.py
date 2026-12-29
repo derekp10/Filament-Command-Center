@@ -385,21 +385,23 @@ def charged_midway(rec):
     By FCC's own record of its charges since this one began, which no weighing or other print is in,
     and which is there while Spoolman isn't (a power cut); else by what the spool's used weight moved
     since `rec` (its queue record) read it, for a charge FCC was stopped before noting. A spool weighed
-    since it came off isn't named: the scale counted it. '' when FCC can't tell. Never raises."""
+    since the print was done with it isn't named: the scale counted it. '' when FCC can't tell. Never
+    raises."""
     try:
-        began, end, was = float(rec["charging_since"]) - 0.001, rec.get('end_heads') or {}, {}
-        for ev in rec.get('swap_log') or []:
-            if not weigh_stamps.weighed_after(ev['from_sid'], ev.get('at')):
-                was[str(ev['from_sid'])] = (ev.get('from_used'), ev.get('from_used_at'))
+        began, end = float(rec["charging_since"]) - 0.001, rec.get('end_heads') or {}
+        was = {str(ev['from_sid']): (ev.get('from_used'), ev.get('from_used_at'), ev.get('at'))
+               for ev in rec.get('swap_log') or []}
         for head in end.get('heads') or []:
-            was.update({str(sid): (used, _end_epoch(end)) for sid, used in (head.get('used') or {}).items()})
+            for sid, used in (head.get('used') or {}).items():
+                was[str(sid)] = (used, _end_epoch(end), _end_epoch(end))
         took, left, names, unsure = [], [], {}, False
-        for sid in sorted((s for s, (used, _at) in was.items() if used is not None), key=int):
-            (used, at), spool = was[sid], _spool_read(sid)
-            grams = weigh_stamps.charges_after(sid, began)
+        for sid, (used, at, done) in sorted(was.items(), key=lambda kv: int(kv[0])):
+            if used is None or weigh_stamps.weighed_after(sid, done):
+                continue
+            grams, spool = weigh_stamps.charges_after(sid, began), _spool_read(sid)
             if spool:
                 names.update(_name_of(spool))
-                if grams <= 0.05 and not weigh_stamps.weighed_after(sid, at):
+                if grams <= 0.05:
                     grams = float(spool.get('used_weight') or 0) - float(used) - weigh_stamps.charged_after(sid, at)
             elif grams <= 0.05:
                 unsure = True

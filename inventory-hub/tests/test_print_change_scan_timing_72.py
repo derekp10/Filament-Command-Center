@@ -14,7 +14,7 @@ import pytest
 import print_deduct
 import print_monitor
 from test_print_change_deduct_72 import (  # noqa: F401  (the fixtures)
-    INDX, SNOW, WHITE, _finish, _isolated, _shown, p, ran_out)
+    INDX, SNOW, WHITE, _finish, _isolated, _shown, p)
 
 # What RCOI-5's file figures give each spool of two stops, at 42% and at 70%.
 UP_TO_42, FROM_42_TO_70, FROM_70 = 30.08, 27.92, 26.28
@@ -127,10 +127,10 @@ def test_since_a_scan_with_no_stop_near_it_is_a_place_too(p):
     ("13:08", "13:25", "13:29", True), ("13:08", "13:25", "13:31", False),      # ... a while later
     ("13:30", "13:09", "13:34", True), ("13:30", "13:09", "13:36", False),      # as it prints on
 ])
-def test_a_scan_put_right_within_five_minutes_is_a_slip(ran_out, scanned, on, back, slip):
+def test_a_scan_put_right_within_five_minutes_is_a_slip(p, scanned, on, back, slip):
     """Of the scan, or of the print going on with that spool."""
-    p = ran_out
     p.spool(42)["used_weight"] = 0.0
+    p.at("13:00").tick("PRINTING", 0.10).at("13:06").tick("ATTENTION", 0.42)
     for clock, sid in ((scanned, 229), (back, 42)):
         if clock > on and p.state != "PRINTING":
             p.at(on).tick("PRINTING", 0.42)

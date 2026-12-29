@@ -1925,7 +1925,8 @@ def _park_as_answered(entry, park, moves=None):
         return park
     record, heads = print_deduct._start_mapping(entry.get('start_spools'), entry.get('swap_log')), []
     # With its question still open, a spool has fed the print since the stop it went on at, for all FCC knows.
-    record.update({c['position']: c['to_sid'] for c in entry.get('pending_changes') or [] if c.get('back_at') is not None})
+    record.update({c['position']: c['to_sid'] for c in entry.get('pending_changes') or []
+                   if c.get('back_at') is not None})
     for head in park['heads']:
         if isinstance(head, dict):
             pos = print_deduct._norm_pos(head.get('position'))
