@@ -218,7 +218,7 @@ def test_a_slot_scan_while_the_box_could_not_be_read_moves_nothing(tmp_path):
     res = run_lm(tmp_path, ["inv_loc_mgr.js"], GRID_DOWN)
     assert res["grid"] == [], res                    # the last box's slots are gone
     assert res["prompts"] == [] and res["adds"] == [], res
-    warn = [t for t in res["toasts"] if "Spoolman didn't answer for LR-MDB-1" in t["msg"]]
+    warn = [t for t in res["toasts"] if "FCC couldn't read LR-MDB-1 just now" in t["msg"]]
     assert warn and warn[0]["type"] == "warning" and warn[0]["duration"] >= 7000, res["toasts"]
     assert any(lg["level"] == "WARNING" and "Slot 2 of LR-MDB-1 ignored" in lg["msg"] for lg in res["logs"]), res
 

@@ -40,7 +40,6 @@ Python 3.9 runtime (the container image): keep syntax 3.9-safe.
 from __future__ import annotations
 
 import re
-import threading
 
 import config_loader  # type: ignore
 import locations_db  # type: ignore
@@ -243,7 +242,9 @@ def setting(cfg=None):
         except Exception:
             cfg = {}
     raw = cfg.get(LEAVE_SETTING)
-    leave = frozenset(k.strip() for k in raw if isinstance(k, str) and k.strip()) if isinstance(raw, list) else frozenset()
+    # Group 71.4: a kind is a Type, so one kept in another spelling is read as the rows' are.
+    leave = frozenset(filter(None, (locations_db.canonical_type(k) for k in raw if isinstance(k, str)))
+                      ) if isinstance(raw, list) else frozenset()
     return leave, cfg.get(LEAVE_SLOTS_SETTING) is True
 
 
@@ -982,7 +983,6 @@ def kinds_tree(tree, setting_=None):
 
 
 MAX_KINDS = 200
-_KIND_LOCK = threading.Lock()
 MAX_KIND_LEN = 80
 
 
@@ -993,28 +993,24 @@ def set_kind(kind, choice, slots=False):
     error, setting now)."""
     if choice not in CHOICES:
         raise ValueError("choice")
-    # One change at a time: each reads the list, changes one kind and writes the whole list,
-    # so two kinds changed at once lost one (the review of the 70 series).
-    with _KIND_LOCK:
-        return _set_kind(kind, choice, slots)
+    kind = str(kind or "").strip()
+    if not slots and (not kind or len(kind) > MAX_KIND_LEN):
+        raise ValueError("kind")
 
-
-def _set_kind(kind, choice, slots):
-    cfg = config_loader.load_config() or {}
-    leave, _leave_slots = setting(cfg)
-    if slots:
-        changes = {LEAVE_SLOTS_SETTING: choice == "leave"}
-    else:
-        kind = str(kind or "").strip()
-        if not kind or len(kind) > MAX_KIND_LEN:
-            raise ValueError("kind")
-        kinds = set(leave)
+    # Worked out from the very config it is written onto: two kinds changed at once lost one
+    # (the review of the 70 series), and so did a change made while the file was busy, when a
+    # read of its own answered from an older copy (Group 71's).
+    def change(cfg):
+        if slots:
+            return {LEAVE_SLOTS_SETTING: choice == "leave"}
+        kinds = set(setting(cfg)[0])
         if choice == "leave":
             kinds.add(kind)
         else:
             kinds.discard(kind)
         if len(kinds) > MAX_KINDS:
             raise ValueError("kinds")
-        changes = {LEAVE_SETTING: sorted(kinds)}
-    ok, err = config_loader._write_merged_config(changes)
+        return {LEAVE_SETTING: sorted(kinds)}
+
+    ok, err = config_loader._write_merged_config(change)
     return ok, err, setting()

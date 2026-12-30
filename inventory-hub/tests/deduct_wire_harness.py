@@ -87,6 +87,11 @@ class WeightWireSpoolman:
 
 
 
+def named(spool, *a, **k):
+    """A stand-in for format_spool_display that names the spool it is given."""
+    return {"text": f"#{spool.get('id')} Test PLA", "text_short": f"#{spool.get('id')} Test PLA", "color": "ff0000"}
+
+
 def _wire_ctx(sm, at=None, toolheads=(("XL-1", 0),), printer="XL"):
     at = at or {"XL-1": [100]}
     active = [(loc, {"position": pos, "printer_name": printer}) for loc, pos in toolheads]
@@ -95,7 +100,7 @@ def _wire_ctx(sm, at=None, toolheads=(("XL-1", 0),), printer="XL"):
         patch.object(print_deduct, "_resolve_active_locs_for_printer", return_value=active),
         patch.object(spoolman_api, "get_spools_at_location", side_effect=lambda loc: list(at.get(str(loc).upper(), []))),
         patch.object(spoolman_api.config_loader, "get_api_urls", return_value=("http://sm", "http://fb")),
-        patch.object(spoolman_api, "format_spool_display", return_value={"text": "#s", "color": "ff0000"}),
+        patch.object(spoolman_api, "format_spool_display", side_effect=named),
         patch.object(spoolman_api.requests, "get", side_effect=sm._get),
         patch.object(spoolman_api.requests, "patch", side_effect=sm._patch),
     ]

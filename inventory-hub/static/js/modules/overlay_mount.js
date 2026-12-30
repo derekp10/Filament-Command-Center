@@ -217,7 +217,7 @@
             // fully consumed.
             e.stopImmediatePropagation();
             if (typeof o.onEscape === 'function') {
-                try { o.onEscape(); } catch (_) { cleanup(); }
+                try { o.onEscape(e); } catch (_) { cleanup(); }
             } else {
                 cleanup();
             }
@@ -276,6 +276,8 @@
         function cleanup() {
             if (cleanedUp) return;
             cleanedUp = true;
+            // Closed by a press: its double click's second one reaches nothing under it (inv_core.js).
+            if (typeof window.fccClosedByPress === 'function') window.fccClosedByPress();
             while (disposers.length) {
                 const d = disposers.shift();
                 try { d(); } catch (_) { /* noop */ }

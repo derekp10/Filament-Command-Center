@@ -1356,7 +1356,9 @@ def _log_manual_weight_change(spool_id, pre, post, weigh=None):
                 # Imported here: app.py imports print_deduct after this module, and an
                 # import at the top would load it (and register its routes) first.
                 import print_deduct  # type: ignore
-                unpaid = print_deduct.uncharged_print_for(spool_id)
+                import print_monitor  # type: ignore
+                # ... or, since Group 72, a print still running that FCC has it down for.
+                unpaid = print_deduct.uncharged_print_for(spool_id) or print_monitor.running_print_for(spool_id)
                 job = (f"job {html.escape(str((unpaid or {}).get('job_id')), quote=False)} on "
                        f"{html.escape(str((unpaid or {}).get('printer_name')), quote=False)}")
                 if unpaid and unpaid.get("sure", True):
@@ -2829,7 +2831,7 @@ def api_stock_report():
     except Exception as e:
         state.logger.error(f"Low-stock list failed: {e}")
         return jsonify({"success": False, "error": "report_failed",
-                        "msg": f"FCC couldn't build the Low-stock list: {e}"}), 500
+                        "msg": "FCC couldn't build the list. Try again in a moment."}), 500
 
 
 @app.route('/api/filament/<int:fid>/stock_exclusion', methods=['POST', 'DELETE'])
@@ -2864,7 +2866,7 @@ def api_filament_stock_exclusion(fid):
     except Exception as e:
         state.logger.error(f"Low stock exclusion, filament {fid}: {e}")
         return jsonify({"success": False, "error": "failed",
-                        "msg": f"FCC couldn't change it: {e}"}), 500
+                        "msg": "FCC couldn't change it. Try again in a moment."}), 500
     res["success"] = True
     return jsonify(res)
 

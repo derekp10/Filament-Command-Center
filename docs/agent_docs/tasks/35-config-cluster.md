@@ -3,6 +3,7 @@
 **Branch name (when started):** `feature/group-35-config-cluster`
 **Estimated effort:** SMALL–MEDIUM (~5–8 hrs). Renderer refactor ~1–2h · backend map type ~1–2h · per-printer renderer ~2h · Phase-5 co-location ~1–2h · tests ~1h.
 **Risk:** **LOW–MEDIUM.** No prod data migration, no safety-critical matchers. Main hazards: the schema type + renderer must land together (else silent dict-stringify corruption), and the exact-equality config verify needs deterministic coercion. Phase-5 co-location is UI-only.
+**Rules to read first** (`.claude/rules/`): `look-and-text.md`, `print-charges.md`, `modules.md`. (What this file calls CLAUDE.md's rows, map or conventions is there since Group 74.)
 
 > **Status: 📋 TODO — SCOPED + DECISIONS LOCKED 2026-07-07.** Graduated from the epic planning sprint ([planning-sprint-epic-grouping.md](planning-sprint-epic-grouping.md)). Full phased plan + reuse map + risks live in **[config-cluster-plan.md](config-cluster-plan.md)** — this file is the orchestration brief.
 >
@@ -19,6 +20,8 @@
 >
 > **New member, the first customer (2026-10-19):** the buglist's "Runout path filament per printer (and maybe per toolhead)". Derek: *"We may even want this to be per toolhead at some point. But I'm pretty sure that the sensor distance between the xl and the indx are probably not the same length. But I haven't confirmed this, it's just based on eyeballing the lengths."* Today `path_filament_g` is one float for every printer (`config_schema.py:83-91`, 0 = off), while `print_deduct._path_filament_g` already reads a `{printer_name: grams}` map with an optional `default` (`print_deduct.py:1376-1397`). So the reader maps the deduct's printer Name (the deduct is called with the display name) to its Printer row, and the map leaves room for an optional per-toolhead override keyed by the head's Location ID, on the same setting, without a new field type.
 > _(Checked the same morning: since the 2026-09-29 hotfix, Settings → Toolheads creates the heads' Location rows itself, `ensure_toolhead_rows`, so they need not be made by hand in the Location Manager.)_
+
+> **🔄 2026-12-29 (Group 73):** Settings has in-app help (`help_texts.js`, `settings`, with a section for each of its questions), and `config_schema.py`'s names, hints and choice words are plain words a test holds: a per-printer setting changes the help's lines with it.
 
 ## What this group is
 

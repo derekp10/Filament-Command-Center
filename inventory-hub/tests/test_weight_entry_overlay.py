@@ -46,8 +46,8 @@ def test_overlay_opens_with_default_additive_mode(page: Page) -> None:
         empty_source: 'filament',
     }""")
     # Default mode is Additive — input label and formula hint should match.
-    expect(page.locator("#fcc-we-input-label")).to_contain_text("Delta consumed")
-    expect(page.locator("#fcc-we-hint")).to_contain_text("current_used + delta")
+    expect(page.locator("#fcc-we-input-label")).to_contain_text("Grams used since")
+    expect(page.locator("#fcc-we-hint")).to_contain_text("used so far + your number")
     # Tare badge visible because source = filament.
     expect(page.locator("#fcc-we-tare-badge")).to_be_visible()
     # Active tab marker:
@@ -66,7 +66,7 @@ def test_mode_tab_switch_updates_label_and_input_type(page: Page) -> None:
     }""")
     page.click(".fcc-we-tab[data-mode='gross']")
     expect(page.locator("#fcc-we-input-label")).to_contain_text("Scale reading WITH spool")
-    expect(page.locator("#fcc-we-hint")).to_contain_text("(gross − empty_tare)")
+    expect(page.locator("#fcc-we-hint")).to_contain_text("the scale says − the empty spool")
     # PIN UPDATED DELIBERATELY (Group 63.9(b); the Group 63 review, K10): Gross, Net and
     # Set Used are text boxes read strictly as grams (window.parseGramsReading), so a
     # reading typed in kg, lb or oz or with a decimal comma is refused in words; a
@@ -115,7 +115,7 @@ def test_clamp_high_warns_in_preview(page: Page) -> None:
     }""")
     page.click(".fcc-we-tab[data-mode='additive']")
     page.fill("#fcc-we-input", "+500")  # 800 + 500 = 1300, clamps high to 1000
-    expect(page.locator("#fcc-we-warn")).to_contain_text("clamped to initial")
+    expect(page.locator("#fcc-we-warn")).to_contain_text("it counts as all used")
     assert "1000g" in page.locator("#fcc-we-preview").inner_text()
 
 

@@ -17,7 +17,7 @@
                         <p class="mb-1 d-flex align-items-center mb-1">
                             <strong>Location:</strong> 
                             <span id="detail-location-badge" class="badge bg-secondary ms-2 me-1"></span>
-                            <button class="btn btn-sm btn-outline-secondary py-0 px-1 border-0" onclick="promptEditLocation(document.getElementById('detail-id').innerText, document.getElementById('detail-location-badge').innerText)" title="Force/Override Location">✏️</button>
+                            <button class="btn btn-sm btn-outline-secondary py-0 px-1 border-0" onclick="promptEditLocation(document.getElementById('detail-id').innerText, document.getElementById('detail-location-badge').textContent)" title="Force/Override Location">✏️</button>
                         </p>
                         <p class="mb-1"><strong>Material:</strong> <span id="detail-material"></span></p>
                         <p class="mb-1"><strong>Vendor:</strong> <span id="detail-vendor"></span></p>
@@ -237,7 +237,7 @@
                             data-bs-toggle="dropdown" title="More actions" id="btn-fil-gear">⚙️</button>
                         <ul class="dropdown-menu dropdown-menu-dark dropdown-menu-end">
                             <li><button class="dropdown-item" id="btn-fil-merge"
-                                title="Re-parent all spools from this filament onto another and delete this one">🔗 Merge into another filament…</button></li>
+                                title="Move every spool of this filament to another one, then delete this one">🔗 Merge into another filament…</button></li>
                             <li><hr class="dropdown-divider"></li>
                             <li><button class="dropdown-item text-danger" id="btn-fil-delete">🗑️ Delete this filament…</button></li>
                         </ul>
@@ -364,6 +364,9 @@
         <div class="modal-content border-warning bg-dark text-white">
             <div class="modal-header bg-dark border-bottom border-warning">
                 <h5 class="modal-title text-warning" id="editFilamentModalLabel">✏️ Edit Filament</h5>
+                <!-- Group 73: this window's help (help_texts.js, "edit-filament"). -->
+                <button type="button" class="fcc-help-btn" data-fcc-help="edit-filament"
+                    title="How this window works (?)" aria-label="Help: how this window works">?</button>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <div class="modal-body bg-dark text-white">
@@ -457,7 +460,7 @@
                                 </div>
                                 <div id="editfil-attr-dropdown" class="editfil-attr-dropdown"></div>
                             </div>
-                            <div class="form-text" style="font-size:var(--fcc-fs-small); color:#adb5bd;">Matches the Add/Edit wizard's chip picker. Typing a new tag + Enter adds it + registers in Spoolman.</div>
+                            <div class="form-text" style="font-size:var(--fcc-fs-small); color:#adb5bd;">Type to find a tag, or type a new one and press Enter. A new tag joins the list when you save.</div>
                         </div>
                         <div class="mt-2">
                             <label class="form-label text-light small mb-1">Notes</label>
@@ -507,7 +510,7 @@
                                         title="The manufacturer's empty weight: this filament has none of its own, and saving keeps it that way. Type a weight to give the filament its own.">↩ from <span id="editfil-spool-weight-inherited-source">vendor</span></span>
                                 </label>
                                 <div class="input-group">
-                                    <input type="number" step="0.1" id="editfil-spool-weight" class="form-control bg-black text-white border-secondary" autocomplete="off">
+                                    <input type="number" step="0.1" id="editfil-spool-weight" class="form-control bg-black text-white border-secondary fcc-weight-box" autocomplete="off">
                                     <!-- Button is hidden unless the filament's vendor has a
                                          default empty_spool_weight. Uses visible text so
                                          there's no chance of the icon failing to render
@@ -529,7 +532,7 @@
                             </div>
                             <div class="col-4">
                                 <label class="form-label text-light small mb-1">Net Weight (g)</label>
-                                <input type="number" step="1" id="editfil-weight" class="form-control bg-black text-white border-secondary" placeholder="1000" autocomplete="off">
+                                <input type="number" step="1" id="editfil-weight" class="form-control bg-black text-white border-secondary fcc-weight-box" placeholder="1000" autocomplete="off">
                             </div>
                             <div class="col-4">
                                 <label class="form-label text-light small mb-1">Price ($)</label>
@@ -562,7 +565,7 @@
                                 <input type="number" id="editfil-bed-max" class="form-control bg-black text-white border-secondary" autocomplete="off">
                             </div>
                         </div>
-                        <div class="form-text small mt-1" style="color:#adb5bd;">Min/recommended use Spoolman's native fields. Max values are stored as extras.</div>
+                        <div class="form-text small mt-1" style="color:#adb5bd;">Leave a Max blank if you don't know it.</div>
                     </div>
 
                     <!-- ADVANCED -->
@@ -615,7 +618,7 @@
                                     <label class="form-label text-info mb-0 small">Source</label>
                                     <select class="form-select form-select-sm bg-dark text-white border-secondary w-auto"
                                         id="editfil-external-source">
-                                        <option value="spoolman">Spoolman Native DB</option>
+                                        <option value="spoolman">Spoolman's own list</option>
                                         <option value="prusament">Prusament (URL)</option>
                                         <option value="amazon">Amazon Product Pages</option>
                                         <option value="3dfp" disabled>3DFilamentProfiles (Coming Soon)</option>
@@ -671,6 +674,9 @@
         <div class="modal-content bg-dark text-white border border-warning">
             <div class="modal-header bg-dark border-bottom border-warning">
                 <h5 class="modal-title" id="vendorEditModalLabel">✏️ Edit Manufacturer</h5>
+                <!-- Group 73: this window's help (help_texts.js, "vendor-editor"). -->
+                <button type="button" class="fcc-help-btn" data-fcc-help="vendor-editor"
+                    title="How this window works (?)" aria-label="Help: how this window works">?</button>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <div class="modal-body">
@@ -696,16 +702,16 @@
                 <div class="mb-3">
                     <label class="form-label text-light small mb-1">
                         Empty Spool Weight (g)
-                        <span class="text-muted small">— used as the default for spools from this vendor</span>
+                        <span class="text-muted small">— for its filaments and spools that have none of their own</span>
                     </label>
                     <input type="number" step="0.1" min="0" id="vendoredit-empty-weight"
-                        class="form-control bg-black text-white border-secondary"
+                        class="form-control bg-black text-white border-secondary fcc-weight-box"
                         placeholder="(optional)" autocomplete="off">
                 </div>
                 <div class="mb-3">
                     <label class="form-label text-light small mb-1">
                         External ID
-                        <span class="text-muted small">— for Spoolman-to-Spoolman sync</span>
+                        <span class="text-muted small">— its ID in the outside list it came from, if any</span>
                     </label>
                     <input type="text" id="vendoredit-external-id"
                         class="form-control bg-black text-white border-secondary"

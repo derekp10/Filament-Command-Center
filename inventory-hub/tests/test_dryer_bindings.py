@@ -66,6 +66,10 @@ def sample_locs():
     ]
 
 
+def _feeds(box):
+    return locations_db.dryer_box_feeds(locations_db.load_locations_list(), box)
+
+
 # ---------------------------------------------------------------------------
 # Migration
 # ---------------------------------------------------------------------------
@@ -120,7 +124,7 @@ def test_validate_rejects_unknown_location(sample_locs, printer_map):
     )
     assert len(errors) == 1
     slot, target, reason = errors[0]
-    assert slot == "1" and target == "XL-999" and "unknown" in reason
+    assert (slot, target, reason) == ("1", "XL-999", locations_db.NO_SUCH_FEED)
 
 
 def test_validate_rejects_non_toolhead_type(sample_locs, printer_map):
@@ -139,7 +143,7 @@ def test_validate_rejects_toolhead_not_in_printer_map(sample_locs, printer_map):
         {"1": "XL-5"}, sample_locs, pm
     )
     assert len(errors) == 1
-    assert "printer_map" in errors[0][2]
+    assert errors[0][2] == locations_db.NO_SUCH_FEED
 
 
 def test_validate_accepts_dual_role_printer_row(sample_locs, printer_map):
@@ -157,13 +161,12 @@ def test_validate_accepts_dual_role_printer_row(sample_locs, printer_map):
 def test_validate_rejects_printer_row_not_in_printer_map(sample_locs, printer_map):
     # A non-dual-role Printer PARENT row (e.g. XL, whose real load targets are
     # XL-1..XL-5) is absent from printer_map, so it must STILL be rejected — but
-    # for the correct reason ("not registered in printer_map"), not the blanket
-    # "not a toolhead" type rejection that used to fire for every Printer row.
+    # for the correct reason (no printer lists it), not the blanket
+    # "type 'Printer' is not a toolhead" that used to fire for every Printer row.
     locs = sample_locs + [{"LocationID": "XL", "Type": "Printer", "Max Spools": "0"}]
     errors = locations_db.validate_slot_targets({"1": "XL"}, locs, printer_map)
     assert len(errors) == 1
-    assert "printer_map" in errors[0][2]
-    assert "not a toolhead" not in errors[0][2]
+    assert errors[0][2] == locations_db.NO_SUCH_FEED
 
 
 def test_validate_allows_mix_of_null_and_real_targets(sample_locs, printer_map):
@@ -190,7 +193,7 @@ def test_validate_rejects_printer_sentinel_with_unknown_prefix(sample_locs, prin
         {"1": "PRINTER:GHOST"}, sample_locs, printer_map
     )
     assert len(errors) == 1
-    assert "unknown printer id" in errors[0][2].lower()
+    assert errors[0][2] == locations_db.NO_SUCH_FEED
 
 
 def test_validate_rejects_empty_printer_sentinel(sample_locs, printer_map):
@@ -215,7 +218,7 @@ def test_set_bindings_allows_printer_sentinel_round_trip(sample_locs, printer_ma
         "PM-DB-XL-L", {"1": "XL-1", "4": "PRINTER:XL"}, printer_map
     )
     assert ok and errors == []
-    got = locations_db.get_dryer_box_bindings("PM-DB-XL-L")
+    got = _feeds("PM-DB-XL-L")["slot_targets"]
     assert got == {"1": "XL-1", "4": "PRINTER:XL"}
 
 
@@ -283,7 +286,7 @@ def test_set_then_get_bindings_round_trip(sample_locs, printer_map, tmp_location
         "PM-DB-XL-L", {"1": "XL-1", "2": "XL-2", "3": "XL-3", "4": None}, printer_map
     )
     assert ok and errors == []
-    got = locations_db.get_dryer_box_bindings("PM-DB-XL-L")
+    got = _feeds("PM-DB-XL-L")["slot_targets"]
     assert got == {"1": "XL-1", "2": "XL-2", "3": "XL-3"}  # null dropped
 
 
@@ -295,7 +298,7 @@ def test_set_bindings_rejects_bad_target_without_writing(sample_locs, printer_ma
     assert ok is False
     assert len(errors) == 1
     # File should NOT have been written with the bad target.
-    assert locations_db.get_dryer_box_bindings("PM-DB-XL-L") == {}
+    assert _feeds("PM-DB-XL-L")["slot_targets"] == {}
 
 
 def test_set_bindings_rejects_non_dryer_box(sample_locs, printer_map, tmp_locations_file):
@@ -311,7 +314,7 @@ def test_get_bindings_on_unknown_location_returns_none(tmp_locations_file):
     locations_db.save_locations_list([
         {"LocationID": "PM-DB-1", "Type": "Dryer Box", "Max Spools": "2"}
     ])
-    assert locations_db.get_dryer_box_bindings("DOES-NOT-EXIST") is None
+    assert _feeds("DOES-NOT-EXIST") is None
 
 
 # ---------------------------------------------------------------------------

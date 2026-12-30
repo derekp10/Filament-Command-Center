@@ -845,9 +845,10 @@ def _backlog_btn(page):
 
 @pytest.fixture
 def both(bar):
-    """The bar with the 🏷️ Backlog count's module too, and the backlog window's
-    controls."""
-    bar.add_script_tag(content=(MODULES / "inv_backlog.js").read_text(encoding="utf-8"))
+    """The bar with the 🏷️ Backlog count's module too (and the cards', whose jsArg its
+    rows' Mark Printed uses), and the backlog window's controls."""
+    for name in ("ui_builder.js", "inv_backlog.js"):
+        bar.add_script_tag(content=(MODULES / name).read_text(encoding="utf-8"))
     bar.evaluate(BACKLOG_UI)
     bar.evaluate(WARNS_JS)
     return bar

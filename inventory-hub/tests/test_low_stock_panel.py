@@ -104,7 +104,7 @@ window.__closeModal = function (id) {
 };
 // The filament window opens (and closes the search panel, as inv_core.js does),
 // unless a test makes its read fail (window.__failOpen: no window, as
-// openFilamentDetails' "Filament Data Missing!" path).
+// openFilamentDetails' "Couldn't read filament #…" path).
 function openFilamentDetails(fid) {
     window.__opened.push(fid);
     if (window.__failOpen) return;
@@ -796,9 +796,12 @@ def test_a_failed_save_keeps_the_dialog_and_says_why(panel):
     assert page.evaluate("window.__toasts") == [
         {"msg": "Spoolman didn't save it: HTTP 400: Unknown extra field fcc_stock_excluded", "type": "error", "ms": 7000}]
     assert page.locator(DIALOG + " [data-stock-dlg-save]").is_enabled()
+    page.wait_for_timeout(720)      # Group 73: a second press within 0.7 s is a double click's
     page.locator(DIALOG + " [data-stock-dlg-save]").click()
     page.wait_for_function("() => window.__toasts.length === 2")
-    assert _dialog_msg(page) == "FCC didn't answer, so nothing was changed. Try again in a moment."
+    # No answer: the change may have landed (Group 73; it said nothing was changed).
+    assert _dialog_msg(page) == ("FCC didn't answer, so the page can't tell whether that was saved. "
+                                 "Open the list again to check.")
     assert page.evaluate("window.__fetches.length") == 1      # nothing to read again
 
 

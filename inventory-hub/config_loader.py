@@ -291,38 +291,42 @@ def refuse_dev_start():
 #
 # load_config() above is the RUNTIME read: it injects defaults and uppercases
 # printer_map. That output must NEVER be written back to disk (it would bake in
-# 7 phantom defaults and re-case printer_map permanently). load_config_raw()
-# below is the read side of the save round-trip. save_config() does a passthrough
+# 7 phantom defaults and re-case printer_map permanently). _read_raw() below is
+# the read side of the save round-trip. save_config() does a passthrough
 # merge (only schema-owned server keys are overwritten; every other on-disk key
 # is preserved verbatim) + atomic write + exact-equality verify-after-write,
 # modelled on locations_db.save_locations_list. See
 # docs/agent_docs/tasks/L18-config-system-design.md.
 # ---------------------------------------------------------------------------
 
-def load_config_raw():
-    """Read the active config JSON WITHOUT applying defaults and WITHOUT
-    uppercasing printer_map. TRI-STATE return so save_config() can tell
-    'fresh install' apart from 'unreadable' and never clobber the latter:
-      - {}    the file genuinely does not exist (fresh install).
-      - None  the file EXISTS but can't be read as a JSON object (unreadable,
-              invalid JSON, or top-level non-dict) -> callers MUST treat as
-              "do not overwrite".
-      - dict  the parsed config."""
+def _read_raw():
+    """(config, why not): ({}, None) when there is no file, (the parsed object, None), or None and
+    why: an OSError when the disk wouldn't give the file, any other when what it gave is no JSON
+    object."""
     config_file, _mode = get_config_path()
     if not os.path.exists(config_file):
-        return {}
+        return {}, None
     try:
         with open(config_file, 'r', encoding='utf-8') as f:
             data = json.load(f)
     except Exception as e:
-        if hasattr(state, 'logger'):
-            state.logger.error(f"Config raw-load error: {e}")
-        return None
+        return None, e
     if not isinstance(data, dict):
-        if hasattr(state, 'logger'):
-            state.logger.error(
-                f"Config raw-load: top-level JSON is {type(data).__name__}, not an object")
-        return None
+        return None, ValueError(f"top-level JSON is {type(data).__name__}, not an object")
+    return data, None
+
+
+def load_config_raw():
+    """Read the active config JSON WITHOUT applying defaults and WITHOUT
+    uppercasing printer_map. TRI-STATE return so a caller can tell
+    'fresh install' apart from 'unreadable':
+      - {}    the file genuinely does not exist (fresh install).
+      - None  the file EXISTS but can't be read as a JSON object (unreadable,
+              invalid JSON, or top-level non-dict): never an empty config.
+      - dict  the parsed config."""
+    data, why = _read_raw()
+    if why is not None and hasattr(state, 'logger'):
+        state.logger.error(f"Config raw-load error: {why}")
     return data
 
 
@@ -467,6 +471,11 @@ def save_config(new_values):
     return {"ok": True, "error": None, "saved": sorted(coerced)}
 
 
+# How long a save waits, in all about a second, for a config.json it can't read: a backup program
+# holds the file, or an editor is half way through writing it.
+_BUSY_WAITS = (0.05, 0.1, 0.2, 0.3, 0.35)
+
+
 def _write_merged_config(changes):
     """Shared persist path used by save_config. Passthrough-
     merges `changes` (already validated/canonicalized by the caller) onto the
@@ -474,18 +483,34 @@ def _write_merged_config(changes):
     retry-once, with a DURABLE rolling last-known-good .bak. Sets LAST_CONFIG_ERROR
     and returns (ok: bool, error: str|None).
 
+    `changes` may be a function: it is given the config the write merges onto and
+    answers the changes, or None for nothing to write. A caller that changes one
+    entry of a list or a dict needs that: worked out from a read of its own, the
+    entry another save wrote in between, or a stale copy's, would be written back.
+
     The whole read-merge-write runs under _CONFIG_WRITE_LOCK so concurrent saves
     can't lose an edit or tear the (non-atomic, on a single-file bind mount) write.
-    If the existing config is unreadable it tries to REPAIR from the rolling backup
+    If the existing config is no JSON object it tries to REPAIR from the rolling backup
     rather than refuse outright (which would lock the operator out of every save);
-    it only refuses when there's no usable backup either."""
+    it refuses when there's no usable backup either, and when the disk won't give the
+    file: that one may be whole, and the backup is older by the last save."""
     global LAST_CONFIG_ERROR
     config_file, _mode = get_config_path()
 
     with _CONFIG_WRITE_LOCK:
-        existing = load_config_raw()
+        existing, why = _read_raw()
+        for wait in _BUSY_WAITS:
+            if why is None:
+                break
+            time.sleep(wait)
+            existing, why = _read_raw()
         repaired_from_backup = False
 
+        if isinstance(why, OSError):
+            LAST_CONFIG_ERROR = f"config.json couldn't be read just now, so nothing was saved ({why}). Try again in a moment."
+            if hasattr(state, 'logger'):
+                state.logger.error(LAST_CONFIG_ERROR)
+            return False, LAST_CONFIG_ERROR
         if existing is None:
             # Primary config.json is present but unreadable (corrupt / half-written
             # by a crash mid in-place-overwrite). Rather than refuse and lock the
@@ -502,9 +527,6 @@ def _write_merged_config(changes):
                 return False, LAST_CONFIG_ERROR
             existing = backup
             repaired_from_backup = True
-            if hasattr(state, 'logger'):
-                state.logger.critical(
-                    "config.json was unreadable; REPAIRING from backup and applying this save.")
 
         if not existing and not os.path.exists(config_file):
             # Genuinely fresh install (no file): seed from runtime defaults so the
@@ -512,6 +534,14 @@ def _write_merged_config(changes):
             merged = dict(load_config())
         else:
             merged = dict(existing)
+
+        if callable(changes):
+            changes = changes(dict(merged))
+            if not changes:
+                return True, None
+        if repaired_from_backup and hasattr(state, 'logger'):
+            state.logger.critical(
+                f"config.json was unreadable ({why}); REPAIRING from backup and applying this save.")
 
         # Rolling last-known-good snapshot: persist the PRE-EDIT readable config to
         # a DURABLE, host-visible path (get_config_backup_path — NOT next to the

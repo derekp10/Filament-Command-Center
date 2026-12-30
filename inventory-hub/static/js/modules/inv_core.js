@@ -54,24 +54,39 @@ let state = {
     pendingSafety: null
 };
 
-// --- A HELD ENTER PRESSES ONCE (Group 50.6) ---
+// --- A HELD ENTER, OR A HELD ESCAPE, PRESSES ONCE (Group 50.6, 73) ---
 // Chrome clicks a focused button again on every auto-repeat of a held Enter,
 // and a dialog's own Enter handler answers each repeat too, so a key held a
 // moment too long answered the NEXT dialog under it: "Continue Anyway" on a
 // printing head, a Quick-Swap, the slot picker's ⭐, a slot bound from the
 // bind picker's first row. A scanner never auto-repeats, so a repeated Enter
 // is always a person's held key, and outside a text area (where it types new
-// lines) it does nothing at all. On window in the capture phase, registered
-// before any other key listener, so no handler on the page sees it. (A page
-// with no window events, such as the tests' node harness, has nothing to guard.)
+// lines) it does nothing at all. An Escape's repeats closed the window under the
+// one it had closed, and the one under that, with what was typed there. On window
+// in the capture phase, registered before any other key listener, so no handler on
+// the page sees it. (A page with no window events, such as the tests' node harness,
+// has nothing to guard.)
 if (typeof window.addEventListener === 'function') {
     window.addEventListener('keydown', (e) => {
-        if (e.key !== 'Enter' || !e.repeat) return;
-        if (e.target && e.target.tagName === 'TEXTAREA') return;
+        if (!e.repeat || (e.key !== 'Enter' && e.key !== 'Escape')) return;
+        if (e.key === 'Enter' && e.target && e.target.tagName === 'TEXTAREA') return;
         e.preventDefault();
         e.stopImmediatePropagation();
     }, true);
 }
+// Where FCC hears a press before Bootstrap does (Group 73): Bootstrap's own listeners (a ✕'s
+// data-bs-dismiss) sit on document in the capture phase too, and were there first. A shield
+// beside them came too late: the second press of a double click on the help's ✕ closed the
+// window whose own ✕ lay under it. What keeps a press from the page listens on window.
+window.fccHearFirst = (type, fn) => (typeof window.addEventListener === 'function' ? window : document)
+    .addEventListener(type, fn, true);
+
+// A change whose answer never came, or couldn't be read, may have landed: never "failed", which a
+// delete whose answer was lost said of a spool that was gone (Group 73's review). `whether`:
+// "#42 was deleted"; `check`, a sentence: how to find out; `e`: what its catch caught (an error
+// page is an answer, and no JSON).
+window.fccAnswerLost = (e) => (e instanceof SyntaxError ? "FCC's answer couldn't be read" : "FCC didn't answer");
+window.fccNoAnswer = (whether, check, e) => `${window.fccAnswerLost(e)}, so the page can't tell whether ${whether}. ${check}`;
 
 // --- SCAN-IN-FLIGHT (the one canonical definition) ---
 // "Is a barcode scanner mid-payload right now?" A scanner types its payload as
@@ -279,6 +294,15 @@ window.unionConfirmFedHeads = unionConfirmFedHeads;
 // its title, words, buttons and QRs stay in view, and only then: a question that fits
 // is no scroller (fccFitQuestion's rule). Scrolling, the lists are a stop in the Tab
 // order that the arrow and page keys scroll, and Enter there does what the hint says.
+// The mid-print change question's own (Group 72, window.askPrintChange; left out, nothing
+// changes): `safeFirst`, it opens on the no, and an Enter on no button takes the no, though
+// it has a store. It comes by itself, after a move, and can't be asked again, so for a double
+// click's time nothing but a scan answers it, its no included: a double click on what the no
+// opened over, or a second Enter or Escape, said "Not sure" unread. `icon`, its title's;
+// `storeVerb` and `storeCaption`, as the yes's;
+// `spools`, each "#42" in its words, its yes and its store drawn as that spool's swatch,
+// number and name (fccNameSpools); `pair`, its two lists hold one tile each and stand side
+// by side, one above the other on a phone.
 const _openMoveConfirms = {};
 
 // --- A QUESTION'S ANSWERS WAIT FOR A DOUBLE CLICK TO PASS (Group 62.3) ---
@@ -307,6 +331,22 @@ const armedClick = (fn, ms) => {
 };
 window.armedClick = armedClick;
 
+// Whether the mouse itself brought a mouseenter's row under it, by a move or by its wheel. A browser
+// says so too when the page moves under a mouse at rest (a toast over a list goes, the arrows scroll
+// the list), and the arrows lost their pick to the row under it (Group 71's review). What the wheel
+// brings there is the mouse's own until a key is pressed; a toast takes the wheel, and moves nothing.
+(() => {
+    let at = '', wheeled = false;
+    const spot = (e) => `${e.screenX},${e.screenY}`;
+    window.fccMouseMoved = (e) => wheeled || spot(e) !== at;
+    if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
+    const hear = (type, fn) => document.addEventListener(type, fn, { capture: true, passive: true });
+    hear('mousemove', (e) => { at = spot(e); });
+    hear('mouseover', (e) => { at = at || spot(e); });            // a page that loaded under a mouse at rest
+    hear('wheel', (e) => { wheeled = !(e.target.closest && e.target.closest('#toast-container')); });
+    hear('keydown', () => { wheeled = false; });
+})();
+
 // --- THE SECOND PRESS AFTER A WINDOW CLOSES UNDER THE POINTER (Group 62.3) ---
 // window.fccShieldNextPress(): called as a press closes the window it was on (the Print
 // Queue's 📄 Send), so the second press of that double click, which would land on
@@ -317,35 +357,40 @@ window.armedClick = armedClick;
 // is no press; any other press ends the shield.
 (() => {
     if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
-    let last = null;      // the last primary press: { at, x, y, slop }
+    let last = null;      // the last primary press: { at, x, y, slop, first: the one whose double click it ends }
     let shield = null;    // the press whose double click's second press reaches nothing
     let eating = 0;
+    let pressed = false;  // no key since the last press
     const isSecond = (first, e, now) => !!first && typeof e.clientX === 'number'
         && now - first.at < QUESTION_ARM_MS
         && Math.abs(e.clientX - first.x) <= first.slop && Math.abs(e.clientY - first.y) <= first.slop;
-    document.addEventListener('pointerdown', (e) => {
+    window.fccLastPress = () => last;      // a toast asks, and marks its own (Group 71.6b)
+    window.fccHearFirst('pointerdown', (e) => {
         if (e.button > 0) return;
         const now = Date.now();
         const s = shield;
         shield = null;            // one press: this one, or one elsewhere, ends it
         eating = 0;
         if (isSecond(s, e, now)) {
+            shield = s;           // the third of three quick presses too (Group 71's review)
             eating = now;
             e.preventDefault();
             e.stopImmediatePropagation();
             return;
         }
-        last = { at: now, x: e.clientX, y: e.clientY, slop: e.pointerType === 'mouse' ? 16 : 40 };
-    }, true);
+        const first = isSecond(last, e, now) ? last : null;
+        last = { at: now, x: e.clientX, y: e.clientY, slop: e.pointerType === 'mouse' ? 16 : 40, first };
+        pressed = true;
+    });
     ['mousedown', 'pointerup', 'mouseup', 'click', 'dblclick'].forEach((type) => {
-        document.addEventListener(type, (e) => {
+        window.fccHearFirst(type, (e) => {
             if (!eating || Date.now() - eating > 2000) return;
             if (type === 'click' && !e.detail) return;      // a key's click: not this press
             if (e.button > 0) return;
             e.preventDefault();
             e.stopImmediatePropagation();
             if (type === 'dblclick') eating = 0;
-        }, true);
+        });
     });
     // Group 66.10, the check of the review's fixes ([10]): the shield ends QUESTION_ARM_MS
     // after the press, however late the call comes. It restarted the time at the call, so
@@ -356,6 +401,25 @@ window.armedClick = armedClick;
         const now = Date.now();
         if (last && now - last.at < QUESTION_ARM_MS) shield = Object.assign({}, last);
     };
+    // fn as the click of a button that closes the window it is on (a question's answer): a
+    // key's click (`detail` 0) is no first press of a double click.
+    window.fccClosingClick = (fn) => (e) => {
+        if (e && e.detail) window.fccShieldNextPress();
+        return fn();
+    };
+    // A window that goes after a press shields that press by itself, while its click is handled or
+    // once FCC has answered: a mountOverlay (its cleanup calls fccClosedByPress), Bootstrap's
+    // windows and panels, a SweetAlert2 button. Group 73's review: of 35 windows 23 had a ✕, Close
+    // or Cancel that let the second press through (Print Reviews' Close started an audit, Edit
+    // Manufacturer's Cancel put Eject mode on), and so did a Save FCC answered in under 700 ms.
+    // With a key pressed since, the key is what closes it: a click on a window's words, then an
+    // Escape, shields nothing.
+    window.fccClosedByPress = () => { if (pressed) window.fccShieldNextPress(); };
+    window.fccHearFirst('keydown', (e) => { if (e.isTrusted) pressed = false; });
+    window.fccHearFirst('click', (e) => {
+        if (e.detail && e.target && e.target.closest && e.target.closest('.swal2-actions button, .swal2-close')) window.fccShieldNextPress();
+    });
+    ['hide.bs.modal', 'hide.bs.offcanvas'].forEach((type) => document.addEventListener(type, window.fccClosedByPress));
 })();
 
 // --- THE SECOND PRESS OF A DOUBLE ENTER (Group 70d.1) ---
@@ -370,17 +434,32 @@ window.armedClick = armedClick;
 // control it was opened from, as a rule); until fccKeyQuietUntil() a person's Enter or Space
 // presses nothing while the keyboard is still there, on `el` or on what it was drawn again as.
 // The review of Group 70d: the second Enter of a double press on Done, or on a question's
-// Cancel, opened the window, or asked the question, again.
+// Cancel, opened the window, or asked the question, again. Group 72's review: a question
+// answered by its scan code by a scanner that ends a scan with CR LF gives the keyboard back
+// between the two Enters, and the second saved the weight still being typed in its box. A
+// character typed since is no double press: the Enter after it is the box's, or a label's.
 (() => {
     let last = -Infinity;
     let handed = null;          // { el, until }
+    const endsTheScanBefore = (e) => {
+        const st = (typeof state !== 'undefined') ? state : window.state;
+        return e.key === 'Enter' && !!st && !st.scanBuffer && !!st.lastScanEnterAt
+            && Date.now() - st.lastScanEnterAt < 100;
+    };
     if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
         document.addEventListener('keydown', (e) => {
-            if (e.key !== 'Enter' && e.key !== ' ') return;
+            if (e.key !== 'Enter' && e.key !== ' ') {
+                if (e.key && e.key.length === 1) handed = null;
+                return;
+            }
             if (handed) {
                 const gone = !handed.el.isConnected;
                 if (Date.now() >= handed.until || (!gone && document.activeElement !== handed.el)) handed = null;
-                else if (window.fccQuietKey(e, handed.until)) { e.stopImmediatePropagation(); return; }
+                else if (endsTheScanBefore(e) || window.fccQuietKey(e, handed.until)) {
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+                    return;
+                }
             }
             last = Date.now();
         }, true);
@@ -517,6 +596,34 @@ const fccSpoolTileHtml = (t, tone = '') => {
 };
 window.fccSpoolTileHtml = fccSpoolTileHtml;
 
+// --- A SPOOL NAMED IN A SENTENCE (Group 72; Derek, 2026-12-27) ---
+// "We really should include the name and the swatch color as well instead of just only
+// referencing the spool id." fccNameSpools(text, spools): `text` (plain words, escaped
+// here), each "#42" that `spools` knows ({"42": {name, color, color_direction}}) drawn as
+// its swatch, its number and its name, the swatch never on another line than its number.
+// `wrap` takes the escaped text first (fccKeepWhole). The Activity Log's twin is
+// state.name_spools. fccSpoolRef(item): that entry for a spool as the page holds it (the
+// scan buffer's, an answer's `to_buffer`), its name the display without its number and its
+// old label's.
+const fccNameSpools = (text, spools, { size = 14, edge = '#444', wrap = (s) => s } = {}) => {
+    const html = wrap(escHtml(text));
+    if (!spools) return html;
+    return html.replace(/(^|[^&\w])#(\d+)\b/g, (m, before, id) => {
+        const s = spools[id];
+        if (!s) return m;
+        const swatch = window.makeSwatchHtml(s.color, s.color_direction || 'longitudinal',
+            { size, borderColor: edge, marginRight: 5 });
+        return `${before}<span class="fcc-spool-ref"><span class="fcc-keep-whole">${swatch}#${id}</span>`
+            + `${s.name ? ` ${escHtml(s.name)}` : ''}</span>`;
+    });
+};
+window.fccNameSpools = fccNameSpools;
+const fccSpoolRef = (item) => (item ? {
+    name: String(item.display_short || item.display || '').replace(/^#\d+\s*/, '').replace(/^\[Legacy: [^\]]*\]\s*/, '').trim(),
+    color: item.color, color_direction: item.color_direction,
+} : null);
+window.fccSpoolRef = fccSpoolRef;
+
 // --- KEEP A BOX ID WHOLE (review, 2026-10-22) ---
 // A button label that wraps on a phone may break a line after any hyphen:
 // "Just store it in LR-MDB-1 slot 1" read "in LR- / MDB-1 slot / 1" at Extra
@@ -553,7 +660,10 @@ const _fitQuestionNow = (panel) => {
     let off = false;
     if (typeof panel.querySelector === 'function' && panel.querySelector('.fcc-keep-whole')) {
         panel.classList.remove('fcc-keep-whole-off');
-        off = panel.getBoundingClientRect().width > vw + 0.5 || panel.scrollWidth > panel.clientWidth + 1;
+        // A pair's buttons hold spools' names, and their row can outgrow its place inside the padding.
+        const names = panel.classList.contains('fcc-apc-pair') ? panel.querySelector('.fcc-apc-btns') : null;
+        off = panel.getBoundingClientRect().width > vw + 0.5 || panel.scrollWidth > panel.clientWidth + 1
+            || !!(names && names.scrollWidth > names.clientWidth + 1);
         if (off) panel.classList.add('fcc-keep-whole-off');
     }
     panel.classList.remove('fcc-question-scroll');
@@ -596,12 +706,28 @@ window.fccFitQuestion = fccFitQuestion;
 // keeps clear of it). Its help is the one help_texts.js gives the question's overlay id,
 // as for the ? key (window.fccHelpKeyForOverlayId), so the ? shows exactly where the key
 // gives help; '' when that overlay has none. Called when the question opens.
-window.fccCornerHelpHtml = (overlayId, what = 'question') => {
+window.fccCornerHelpHtml = (overlayId, what = 'question', place = ' fcc-help-corner') => {
     const key = (window.fccHelpKeyForOverlayId && window.fccHelpKeyForOverlayId(overlayId)) || '';
     if (!key) return '';
     const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-    return `<button type="button" class="fcc-help-btn fcc-help-corner" data-fcc-help="${esc(key)}" `
+    return `<button type="button" class="fcc-help-btn${esc(place)}" data-fcc-help="${esc(key)}" `
         + `title="How this ${esc(what)} works (?)" aria-label="Help: how this ${esc(what)} works">?</button>`;
+};
+// The same for a window's own header (Group 73): it goes just before the header's ✕, Hide or
+// Close, and takes the free space before it, so the two sit together at the header's end.
+window.fccHeaderHelpHtml = (overlayId, what = 'window') => window.fccCornerHelpHtml(overlayId, what, ' fcc-help-head');
+// Enter on a window's ?, for a window whose own Enter means something wherever the keyboard is
+// (a picker's "use this one"): opens the help and returns true. Ask it after the scan check: a
+// scan's Enter presses nothing.
+window.fccEnterOnHelp = (e) => {
+    const ae = document.activeElement;
+    const btn = ae && ae.closest ? ae.closest('[data-fcc-help]') : null;
+    if (!btn) return false;
+    e.preventDefault();
+    e.stopPropagation();
+    clearScanBuffer();
+    btn.click();
+    return true;
 };
 
 window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', host = null,
@@ -610,16 +736,17 @@ window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', 
                                printing = null, noLoad = false, hint = '',
                                cancelLabel = '', cancelVerb = '', loadVerb = '',
                                loadCaption = '', cancelCaption = '', sections = null,
-                               armAfterMs = null, keepWhole = false, help = null } = {}) => {
+                               armAfterMs = null, keepWhole = false, help = null,
+                               safeFirst = false, icon = '', storeVerb = '', storeCaption = '',
+                               spools = null, pair = false } = {}) => {
     const esc = (s) => String(s == null ? '' : s)
         .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     const overlayId = ids.overlay || 'fcc-active-print-confirm-overlay';
     // Its ? button (Group 55.3): `help`, a help key ('' draws none), else the help
     // help_texts.js gives this overlay's id, so the ? shows where the ? key gives help:
-    // the move doors' two overlays and the Printer picker's toolhead question. Done's
-    // question has no help, so its markup is as it was. Top right, beside a title its
-    // padding keeps centred and clear of it.
+    // the move doors' two overlays, the Printer picker's toolhead question, an audit's
+    // Done. Top right, beside a title its padding keeps centered and clear of it.
     const helpKey = help != null ? String(help)
         : ((window.fccHelpKeyForOverlayId && window.fccHelpKeyForOverlayId(overlayId)) || '');
     const helpBtn = helpKey
@@ -627,7 +754,8 @@ window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', 
         : '';
     // `keepWhole` (Done's question; Derek's look of 2026-11-04): its title and words keep a
     // place id whole ("SHELF-2-R3", "LR-MDB-1"), as the buttons do, wrapping at spaces.
-    const words = (s) => (keepWhole ? fccKeepWhole(esc(s)) : esc(s));
+    const words = (s) => fccNameSpools(s, spools, { size: 15, edge: '#bbb', wrap: keepWhole ? fccKeepWhole : ((x) => x) });
+    const btnWords = (s) => fccNameSpools(s, spools, { size: 15, edge: '#333', wrap: fccKeepWhole });
     const threeWay = !!title;
     const noVerb = (threeWay && cancelVerb) || 'cancels';
     const lists = (threeWay && Array.isArray(sections)) ? sections : [];
@@ -653,7 +781,7 @@ window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', 
     // window for more than two of them: three to a row on a laptop.
     const tileCount = tiled ? lists.reduce((n, s) => n + ((s && Array.isArray(s.lines)) ? s.lines.length : 0), 0) : 0;
     const width = lists.length
-        ? `width:min(${(lists.length > 1 || tileCount > 2) ? 50 : 35}rem, calc(100vw - 16px)); box-sizing:border-box;`
+        ? `width:min(${pair ? 44 : ((lists.length > 1 || tileCount > 2) ? 50 : 35)}rem, calc(100vw - 16px)); box-sizing:border-box;`
         : `max-width:${threeWay ? 35 : 30}rem;`;
     const first = activePrint || (Array.isArray(activePrints) && activePrints[0]) || {};
     const isPrinting = printing != null ? !!printing
@@ -665,12 +793,12 @@ window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', 
     const idAttr = (id) => (id ? `id="${esc(id)}" ` : '');
     const border = (!threeWay || isPrinting) ? '#ff8800' : '#0dcaf0';
     const header = threeWay
-        ? `${isPrinting ? '⚠️' : '🔁'} ${words(title)}`
+        ? `${icon || (isPrinting ? '⚠️' : '🔁')} ${words(title)}`
         : `⚠️ ${esc(first.printer_name || 'A printer')} is ${esc(first.state || 'PRINTING')}`;
     const bodyText = threeWay ? msg : (msg || 'Moving a spool now will disrupt the print. Continue?');
     const buttons = threeWay
-        ? (hasLoad ? `<button type="button" ${idAttr(ids.yes)}class="btn btn-warning btn-sm fcc-apc-yes" style="min-width:120px;">${fccKeepWhole(esc(loadLabel || 'Load it instead'))}</button>` : '')
-          + (hasStore ? `<button type="button" ${idAttr(ids.store)}class="btn btn-info btn-sm fcc-apc-store" style="min-width:120px;">${fccKeepWhole(esc(storeLabel || 'Just store it'))}</button>` : '')
+        ? (hasLoad ? `<button type="button" ${idAttr(ids.yes)}class="btn btn-warning btn-sm fcc-apc-yes" style="min-width:120px;">${btnWords(loadLabel || 'Load it instead')}</button>` : '')
+          + (hasStore ? `<button type="button" ${idAttr(ids.store)}class="btn btn-info btn-sm fcc-apc-store" style="min-width:120px;">${btnWords(storeLabel || 'Just store it')}</button>` : '')
           + `<button type="button" ${idAttr(ids.no)}class="btn btn-secondary btn-sm fcc-apc-no" style="min-width:100px;">${esc(cancelLabel || 'Cancel')}</button>`
         : `<button type="button" ${idAttr(ids.yes)}class="btn btn-warning btn-sm fcc-apc-yes" style="min-width:120px;">Continue Anyway</button>
                 <button type="button" ${idAttr(ids.no)}class="btn btn-secondary btn-sm fcc-apc-no" style="min-width:120px;">Cancel</button>`;
@@ -678,12 +806,16 @@ window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', 
     // "I don't want an accidental double press to mess things up"), as the
     // three-way opens on its safe answer: Continue Anyway takes a deliberate
     // Tab or click.
-    const extras = `<div class="fcc-apc-hint" style="font-size:var(--fcc-fs-small); color:#ccc; margin-top:8px;">Enter ${hasStore ? 'stores it' : noVerb} · Esc ${noVerb}</div>`;
+    // What Enter does on no button, and on the lists: the store, else the no.
+    const enterStores = hasStore && !safeFirst;
+    const otherVerb = enterStores ? (storeVerb || 'stores it') : noVerb;
+    const hintWords = (does) => ((safeFirst && does === noVerb) ? `Enter or Esc ${noVerb}` : `Enter ${does} · Esc ${noVerb}`);
+    const extras = `<div class="fcc-apc-hint" style="font-size:var(--fcc-fs-small); color:#ccc; margin-top:8px;">${esc(hintWords(otherVerb))}</div>`;
     // Why a scan did nothing, said on the question itself: the toast layer (z 11000)
     // sits under it. Both forms hold scans off (Group 62.2).
     const status = `<div class="fcc-apc-status" role="alert" style="display:none; margin-bottom:10px; padding:6px 10px; border-radius:6px; background:#4a3200; color:#ffd27a; border:1px solid #ffb74d; font-weight:bold; text-align:left;"></div>`;
     const content = `
-        <div class="fcc-apc-panel${tiled ? ' fcc-apc-tiled' : ''}" style="background:#1e1e1e; color:#fff; border:2px solid ${border}; border-radius:8px; padding:20px min(24px, 4vw); ${width} text-align:center;${helpKey ? ' position:relative;' : ''}">${helpBtn}
+        <div class="fcc-apc-panel${tiled ? ' fcc-apc-tiled' : ''}${pair ? ' fcc-apc-pair' : ''}" style="background:#1e1e1e; color:#fff; border:2px solid ${border}; border-radius:8px; padding:20px min(24px, 4vw); ${width} text-align:center;${helpKey ? ' position:relative;' : ''}">${helpBtn}
             <div class="fcc-apc-title" style="font-size:1.2em; font-weight:bold; margin-bottom:8px;${helpKey ? ' padding:0 2.5rem;' : ''}">${header}</div>
             <div class="fcc-apc-msg" style="color:#ffc; margin-bottom:14px;${threeWay ? ' text-align:left;' : ''}">${words(bodyText)}</div>${listsHtml}
             ${status}
@@ -698,9 +830,21 @@ window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', 
     let statusTimer = null;
     let superseded = null;
     let keysOff = null;
+    const hadKeys = [];
+    const armMs = questionArmMs(armAfterMs);
+    const answersFrom = safeFirst ? Date.now() + armMs : 0;
+    const tooSoon = () => Date.now() < answersFrom;
     const cleanup = () => {
         if (qrSession) { try { qrSession.cleanup(); } catch (_) { /* noop */ } qrSession = null; }
         if (handle) { try { handle.cleanup(); } catch (_) { /* noop */ } handle = null; }
+        // The keyboard goes back to what had it last and is still in sight, a box in the window
+        // under it as a rule: left on the page, a weight typed next went out as a scan (Group 72's
+        // review). Not the ⌨️ list this question's own help opened: it is hidden by now.
+        if (!document.activeElement || document.activeElement === document.body) {
+            const back = hadKeys.reverse().find((el) => el.isConnected && !(el.getClientRects && !el.getClientRects().length));
+            if (back) window.fccFocusQuietly(back);
+        }
+        hadKeys.length = 0;
         if (hostOff) { try { hostOff(); } catch (_) { /* noop */ } hostOff = null; }
         if (keysOff) { keysOff(); keysOff = null; }
         if (question) {
@@ -729,18 +873,20 @@ window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', 
         // replaced yes / no left no trace); never toasted as "Cancelled".
         const said = threeWay ? title : `${first.printer_name || 'A printer'} is ${first.state || 'PRINTING'}`;
         if (window.logClientEvent) window.logClientEvent(
-            `ℹ️ "${said}" was replaced by another question — nothing moved`, 'INFO');
+            `ℹ️ "${escHtml(said)}" was replaced by another question — nothing moved`, 'INFO');
         if (onCancel) onCancel({ superseded: true });
     };
     const prior = _openMoveConfirms[overlayId];
     if (prior) prior();
+    if (document.activeElement && document.activeElement !== document.body) hadKeys.push(document.activeElement);
     handle = window.mountOverlay({
         id: overlayId,
         content,
         tier: 'confirm',
         host: host || undefined,
-        initialFocus: hasStore ? '.fcc-apc-store' : '.fcc-apc-no',
-        onEscape: no,
+        initialFocus: enterStores ? '.fcc-apc-store' : '.fcc-apc-no',
+        // A held Escape that closed what was over it never answers one that came by itself.
+        onEscape: (e) => { if (!tooSoon() && !(safeFirst && e && e.repeat)) no(); },
         // own-tab: onKeys below cycles Tab (and ← / →) in the question's own order: its
         // buttons, and the tiles' lists only while they scroll, never its ? button.
         trapTab: false,
@@ -754,14 +900,12 @@ window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', 
     const listsEl = tiled ? ov.querySelector('.fcc-apc-sections') : null;
     const listsScroll = () => !!(listsEl && handle && handle.panel && handle.panel.classList
         && handle.panel.classList.contains('fcc-apc-lists-scroll'));
-    // What Enter does on the lists, as anywhere but a button: the hint says so there too.
-    const otherVerb = hasStore ? 'stores it' : noVerb;
     // The yes and the store take no click until a double click on the button that
-    // asked has passed (Group 62.3); Cancel takes one at once.
-    const armMs = questionArmMs(armAfterMs);
-    if (yesBtn) yesBtn.onclick = armedClick(yes, armMs);
-    if (storeBtn) storeBtn.onclick = armedClick(store, armMs);
-    if (noBtn) noBtn.onclick = no;
+    // asked has passed (Group 62.3); Cancel takes one at once, but for `safeFirst`.
+    const taken = (fn, ms) => { const take = armedClick(window.fccClosingClick(fn), ms); return (e) => { if (!tooSoon()) take(e); }; };
+    if (yesBtn) yesBtn.onclick = taken(yes, armMs);
+    if (storeBtn) storeBtn.onclick = taken(store, armMs);
+    if (noBtn) noBtn.onclick = taken(no, 0);
     // The hint says what Enter does on the button that has the focus (Group 50
     // review: "Enter cancels" stayed up with the focus on Continue Anyway).
     const hintEl = ov.querySelector('.fcc-apc-hint');
@@ -769,17 +913,20 @@ window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', 
         // `focus` in the capture phase: mountOverlay's focus guard stops focusin
         // at the document, before it reaches anything inside the overlay.
         ov.addEventListener('focus', (e) => {
+            // What had it last: a prompt opened in the same breath takes it a tick after this
+            // question is put on the page.
+            if (e.relatedTarget && !ov.contains(e.relatedTarget)) hadKeys.push(e.relatedTarget);
             const does = e.target === yesBtn ? (threeWay ? (loadVerb || 'loads it') : 'continues')
-                : (e.target === storeBtn ? 'stores it' : (e.target === noBtn ? noVerb
+                : (e.target === storeBtn ? (storeVerb || 'stores it') : (e.target === noBtn ? noVerb
                     : (listsEl && e.target === listsEl ? otherVerb : '')));
-            if (does) hintEl.textContent = `Enter ${does} · Esc ${noVerb}`;
+            if (does) hintEl.textContent = hintWords(does);
         }, true);
         // The focus leaving the question (a click on its words, or the ⌨️ list opening
         // over it): Enter then does what it does on no button, and the hint says so
         // (Group 62.4: it went on saying "Enter continues").
         ov.addEventListener('focusout', (e) => {
             if (e.relatedTarget && ov.contains(e.relatedTarget)) return;
-            hintEl.textContent = `Enter ${otherVerb} · Esc ${noVerb}`;
+            hintEl.textContent = hintWords(otherVerb);
         });
     }
     // mountOverlay removes the DOM when the host closes; the answer must close
@@ -811,6 +958,7 @@ window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', 
             // asked) let a slower scanner's bare-number label ("57") through
             // (Group 57 review, round 4).
             if (enterIsAScan()) return;
+            if (tooSoon()) { e.preventDefault(); e.stopPropagation(); clearScanBuffer(); return; }
             const ae = document.activeElement;
             // On the ? button, Enter opens the help: it never stores or cancels.
             if (helpEl && ae === helpEl) {
@@ -827,7 +975,7 @@ window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', 
                 if (yesBtn && ae === yesBtn) yes();
                 else if (storeBtn && ae === storeBtn) store();
                 else if (ae === noBtn) no();
-                else if (hasStore) store();
+                else if (enterStores) store();
                 else no();
                 return;
             }
@@ -870,7 +1018,7 @@ window.confirmActivePrint = ({ activePrint = null, activePrints = [], msg = '', 
                 confirmTone: 'warning', cancelTone: 'secondary' }
             : hasLoad
                 ? { host: handle.panel, alignTo, onConfirm: yes, onCancel: no, onStore: hasStore ? store : undefined,
-                    confirmLabel: loadCaption || 'Scan to Load', storeLabel: 'Scan to Store',
+                    confirmLabel: loadCaption || 'Scan to Load', storeLabel: storeCaption || 'Scan to Store',
                     cancelLabel: cancelCaption || 'Scan to Cancel', theme,
                     confirmTone: 'warning', storeTone: 'info', cancelTone: 'secondary' }
                 : { host: handle.panel, alignTo, onConfirm: store, onCancel: no,
@@ -1065,7 +1213,8 @@ window.toastIntoBuffer = (items) => {
         if (i && i.off_head) notes.push(`taken off ${i.off_head}`);
         if (i && i.filed_to) notes.push(`filed back in ${i.filed_to}`);
         const tail = notes.length ? ` (${notes.join('; ')})` : '';
-        if (i && typeof showToast === 'function') showToast(`✋ #${i.id} → your buffer${tail}`, 'info', 5000);
+        if (i && typeof showToast === 'function') showToast(`✋ #${i.id} → your buffer${tail}`, 'info', 5000,
+            { [i.id]: fccSpoolRef(i) });
     });
 };
 // --- A SPOOL UN-ARCHIVED TO LOAD IT (Derek, 2026-10-20) ---
@@ -1113,10 +1262,162 @@ window.noteStillArchived = (answer) => {
     });
     return list;
 };
+// --- A SPOOL CHANGED IN THE MIDDLE OF A PRINT (Group 72; Derek, 2026-12-27) ---
+// A move that put a spool on a toolhead while its printer was in the middle of a print
+// names the change in its answer's `print_changes` (logic._note_print_change). Right after
+// the move FCC asks what it means for the print: the old spool came off there, or FCC's
+// record was wrong and the new one was on all along. The answers go on the running print
+// (POST /api/print_change), which then needs no review. The move is made, so the question
+// has no Cancel: Not sure, Enter and Escape leave it for the print's review, as closing the
+// page does.
+// askPrintChange(answer): takeIntoBuffer calls it, so every door that completes a move
+// asks, and the Quick-Swap tap calls it itself. Each change is asked once (its `key`),
+// oldest first, one at a time, and only while no other question is up and no picker loop is
+// placing the next spool. Returns the changes it will ask about.
+const _changesSeen = new Set();
+const _changesToAsk = [];
+let _changeTimer = null;
+let _answersOut = 0;        // answers on their way: what FCC says of one ran out unseen under the next question
+const _questionIsUp = () => _answersOut > 0 || (window._fccOpenMoveQuestions || []).some((q) => q && !(q.element && q.element.isConnected === false))
+    || !!(window.isSlotPickerOpen && window.isSlotPickerOpen())
+    || !!(window.fccPlacingSpools && window.fccPlacingSpools())
+    || ['confirmModal', 'safetyModal', 'actionModal'].some((id) => {
+        const el = document.getElementById(id);
+        return !!(el && el.classList && el.classList.contains('show'));
+    });
+// Nor while somebody types, or a scan is on its way: the rest of it went to the question, and
+// a box in the window under it kept half a label, or 81 of a reading of 812 (Group 72's review).
+// Typed by hand is a second or two between two keys; a reading in a weight box waits for its
+// Enter, twenty seconds at most. An Enter ends what was typed, a scan's too; in a note it is a
+// new line.
+let _charAt = -Infinity;        // the last character since an Enter
+const _beingTyped = () => {
+    if (scanIsArriving()) return true;
+    const box = document.activeElement;
+    const inBox = !!box && /^(INPUT|TEXTAREA)$/.test(box.tagName || '');
+    const reading = inBox && !!(box.classList && box.classList.contains('fcc-weight-box')) && String(box.value || '').trim() !== '';
+    return Date.now() - _charAt < (reading ? 20000 : inBox ? 2000 : 300);
+};
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('keydown', (e) => {
+        if (!e || !e.key || e.ctrlKey || e.altKey || e.metaKey) return;
+        const line = e.key === 'Enter' && !!e.target && e.target.tagName === 'TEXTAREA';
+        if (e.key === 'Enter' && !line) _charAt = -Infinity;
+        else if (line || e.key.length === 1) _charAt = Date.now();
+    }, true);
+}
+const _askNextChange = () => {
+    _changeTimer = null;
+    const free = !_questionIsUp() && !_beingTyped();
+    const next = (_changesToAsk.length && free) ? _changesToAsk.shift() : null;
+    if (_changesToAsk.length) _changeTimer = setTimeout(_askNextChange, 250);
+    if (next) _askChange(next);
+};
+// Whether that question is up, waits its turn, or its answer is on its way (a weigh question,
+// inv_details.js, opened behind it and took the next scan unseen).
+window.fccPrintChangeWaits = () => !!(_changesToAsk.length || _answersOut
+    || (window._fccOpenMoveQuestions || []).some((q) => q && q.element && q.element.isConnected !== false
+        && q.element.id === 'fcc-print-change-question'));
+// What the question says of where the old spool came off: {now, asks, came}, the state of
+// the print, the question about it and the yes. FCC can say where at a pause the printer
+// stands at, or the one the print went on from (a spool can't come off a moving toolhead),
+// else only where the print is now; and nowhere once it lost sight of the printer (`lost`).
+const _changeWords = (c) => {
+    const old = `#${c.from_sid}`;
+    const at = (p) => `~${Math.round((Number(p) || 0) * 100)}%`;
+    if (c.lost) {
+        const seen = `${at(c.lost.progress)}${c.lost.seen ? ` (${c.lost.seen})` : ''}`;
+        return {
+            now: c.lost.back
+                ? `${c.printer} is ${c.printing ? 'printing' : 'paused'} (${at(c.reached)} of job ${c.job_id}), and FCC couldn't see it from ${seen} to ${c.lost.back}.`
+                : `FCC can't see ${c.printer}: it last saw job ${c.job_id} at ${seen}.`,
+            asks: `Did ${old} come off during this print?`, came: `${old} came off during this print`,
+        };
+    }
+    if (c.where === 'last_pause' || (c.where === 'pause' && c.printing)) {      // it went on since
+        return { now: `${c.printer} is printing (${at(c.reached)} of job ${c.job_id}), and was last paused at ${at(c.progress)}.`,
+            asks: `Did ${old} come off at that pause?`, came: `${old} came off at that pause` };
+    }
+    return { now: c.where === 'pause' ? `${c.printer} is paused at ${at(c.progress)} of job ${c.job_id}.`
+        : `${c.printer} is printing (${at(c.progress)} of job ${c.job_id}).`,
+        asks: `Did ${old} come off here?`, came: `${old} came off here` };
+};
+const _askChange = (c) => {
+    const sayAgain = _holdToasts();     // the move's own, which would run out unseen under the question
+    const answered = (answer) => () => { sayAgain(); _sendChangeAnswer(c, answer); };
+    const spools = c.spools || {};
+    const said = _changeWords(c);
+    const tile = (sid, detail) => {
+        const s = spools[sid] || {};
+        const grams = s.grams == null || !Number.isFinite(Number(s.grams)) ? '' : `${Math.round(Number(s.grams))}g`;
+        return [{ text: s.display || `#${sid}`, detail: grams && `${grams}${detail}`, color: s.color, color_direction: s.color_direction }];
+    };
+    window.confirmActivePrint({
+        title: `${c.toolhead} changed mid-print`, icon: '🔁', printing: !!c.printing, keepWhole: true, spools,
+        msg: `${said.now} This print had #${c.from_sid} on ${c.toolhead}, and #${c.to_sid} is on it now. ${said.asks}`,
+        pair: true,
+        sections: [
+            { heading: 'This print had', tiles: true, tone: 'missing',
+                lines: tile(c.from_sid, c.weighed ? ', weighed since it came off'
+                    : c.weighed_in_print ? ', weighed during this print' : ' before this print') },
+            { heading: `On ${c.toolhead} now`, tiles: true, tone: 'trail', lines: tile(c.to_sid, '') },
+        ],
+        loadLabel: said.came, loadVerb: 'says it came off', loadCaption: `Scan: ${said.came.replace(/^#\d+ /, 'it ')}`,
+        // From the head's last change FCC knows of, when there was one.
+        storeLabel: `FCC had it wrong: #${c.to_sid} ${c.since == null ? 'was on it all along' : `has been on it since ~${Math.round(c.since * 100)}%`}`,
+        storeVerb: 'says FCC had it wrong',
+        storeCaption: 'Scan: FCC had it wrong',
+        cancelLabel: 'Not sure', cancelVerb: c.review ? "leaves it for the print's review" : 'leaves it unanswered',
+        cancelCaption: 'Scan: not sure', safeFirst: true,
+        hint: 'Answer the question on screen first: it came off, FCC had it wrong, or Not sure',
+        ids: { overlay: 'fcc-print-change-question' },
+        onConfirm: answered('came_off'), onStore: answered('out_of_date'), onCancel: answered('not_sure'),
+    });
+};
+// The answer sent, and what FCC made of it: its short words in a toast (the Activity Log
+// has them whole), or why it wasn't recorded. No answer: it may have landed all the same,
+// and a print whose change FCC has no answer for asks at its review.
+const _sendChangeAnswer = (c, answer) => {
+    _answersOut += 1;
+    let status = 0;
+    return window.fetchT('/api/print_change', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ printer: c.printer, job_id: c.job_id, key: c.key, toolhead: c.toolhead, answer }),
+    }).then((r) => { status = r.status; return r.json(); }).then((b) => {
+        if (!b || !b.msg) throw new Error('an answer with no words');
+        if (b.success) showToast(`🔁 ${b.short || b.msg}`, answer === 'not_sure' ? 'info' : 'success', 4000, { ...c.spools, ...b.spools });
+        else showToast(`⚠️ ${b.msg}`, 'warning', 7000);
+    }).catch((e) => {
+        console.error(e);
+        const said = !status ? "FCC didn't answer" : (status < 400 ? "FCC's answer couldn't be read" : `FCC answered with an error (HTTP ${status})`);
+        const why = `${said}, so it can't say whether your answer about ${c.toolhead} was recorded.`
+            + (c.review ? ` If it wasn't, the print's review asks ${c.review === 'cancelled' ? 'if it is cancelled' : 'when the print ends'}.` : '');
+        showToast(`⚠️ ${why}`, 'error', 7000);
+        if (window.logClientEvent) window.logClientEvent(`⚠️ ${escHtml(why)}`, 'WARNING');
+    }).finally(() => { _answersOut -= 1; });
+};
+window.askPrintChange = (answer) => {
+    const a = answer || {};
+    const each = (a.location_results && typeof a.location_results === 'object') ? Object.values(a.location_results) : [];
+    const fresh = [a, a.smart_move, a.location_result, ...each]
+        .flatMap((r) => ((r && Array.isArray(r.print_changes)) ? r.print_changes : []))
+        .filter((c) => c && c.key && !_changesSeen.has(c.key));
+    fresh.forEach((c) => {
+        _changesSeen.add(c.key);
+        // Its head changed again before it was asked about: FCC waits for the newer one's answer alone.
+        const older = _changesToAsk.findIndex((o) => o.printer === c.printer && o.toolhead === c.toolhead);
+        if (older >= 0) _changesToAsk.splice(older, 1);
+        _changesToAsk.push(c);
+    });
+    // Once the door is done with its answer: its toasts, its buffer, its next picker.
+    if (fresh.length && !_changeTimer) _changeTimer = setTimeout(_askNextChange, 0);
+    return fresh;
+};
 window.takeIntoBuffer = (answer, { render = true, toast = true } = {}) => {
     const a = answer || {};
     window.noteUnarchived(a);
     window.noteStillArchived(a);
+    window.askPrintChange(a);
     const list = Array.isArray(a.to_buffer) ? a.to_buffer
         : ((a.smart_move && Array.isArray(a.smart_move.to_buffer)) ? a.smart_move.to_buffer : []);
     const items = list.filter(i => i && i.id != null);
@@ -1161,7 +1462,7 @@ window.askMoveConfirm = (answer, ctx = {}) => {
             } else {
                 toast('Cancelled — nothing moved', 'info', 4000);
                 if (window.logClientEvent) window.logClientEvent(
-                    `ℹ️ Cancelled "${answer.title || 'a load question'}" — nothing moved`, 'INFO');
+                    `ℹ️ Cancelled "${escHtml(answer.title || 'a load question')}" — nothing moved`, 'INFO');
             }
             if (ctx.onCancel) ctx.onCancel(info);
         };
@@ -1253,13 +1554,13 @@ window.askMoveConfirm = (answer, ctx = {}) => {
 //                         pace, else 'keyboard' (the default path's rule), and the
 //                         snapshot above (undefined without one).
 //   keep(txt, el)      -> (66.4) optional: true lets the Enter reach the box with
-//                         the text in it (a web address in a box that takes one).
+//                         the text alone in it (a web address in a box that takes one).
 //   restoreEvent       -> (66.4) default true: the put-back text tells the box's
 //                         listeners with an `input` (the location editor's rely on
 //                         it); false for a caller that puts its state back itself.
 // The Enter a scan used, and a CR LF scanner's second, are the scan's: their
-// keyup never reaches the box either (66.4: the wizard's weight boxes work out
-// their sums on keyup, and blanked the Scale box after the put-back). A caller
+// keyup never reaches the box either (66.4: the wizard's weight boxes worked out
+// their sums on it then, and blanked the Scale box after the put-back). A caller
 // with no isScanPayload gets the page's rule (looksLikeScanPayload), and one
 // with no match matches nothing (the cross-check's C10: a burst threw inside
 // the listener, the scan was lost and its Enter reached the box).
@@ -1304,9 +1605,11 @@ const installFieldScanCapture = ({ match, isScanPayload, onScan, labels = false,
     // Where a label starts among the keys: the first key from which they read
     // as one, when it is the run's first or comes after a pause (longer than
     // the label's own keys, twice over, and than a burst's 150 ms). Right
-    // after a letter (the key before it, or the box's text before the run),
-    // only when its keys came at scanner pace.
-    const labelFrom = (keys) => {
+    // after a letter (the key before it, or the box's text before the run), and
+    // in a box of several lines, only when its keys came at scanner pace: there a
+    // person's Enter ends a line of a note ("https://example.com/pla", "ID:5 is bent"). So does a
+    // web address anywhere: one typed by hand is the box's (Spoolman's own, in Settings).
+    const labelFrom = (keys, el) => {
         const text = keys.map((x) => x.k).join('');
         for (let k = 0; k < keys.length; k++) {
             if (!window.fccIsLabel || !window.fccIsLabel(text.slice(k))) continue;
@@ -1315,7 +1618,8 @@ const installFieldScanCapture = ({ match, isScanPayload, onScan, labels = false,
             if (k > 0 && keys[k].t - keys[k - 1].t <= Math.max(BURST_MS, 2 * pace)) continue;
             const prev = k > 0 ? keys[k - 1].k
                 : (keys[0].s0 > 0 ? keys[0].before.charAt(keys[0].s0 - 1) : '');
-            if (LETTER.test(prev) && pace > SCANNER_PACE_MS) continue;
+            if ((LETTER.test(prev) || el.tagName === 'TEXTAREA' || /^https?:/i.test(text.slice(k)))
+                && pace > SCANNER_PACE_MS) continue;
             return k;
         }
         return -1;
@@ -1364,6 +1668,13 @@ const installFieldScanCapture = ({ match, isScanPayload, onScan, labels = false,
         if (onScan) onScan(text, el, { source, snapshot: first.snap });
         else if (window.processScan) window.processScan(text, source);
     };
+    // A web address a box keeps goes in place of what the box had: scanned behind another one, the
+    // two were saved as one (Group 73's review).
+    const takeInstead = (el, text) => {
+        if (el.value === text) return;
+        el.value = text;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+    };
     document.addEventListener('keydown', (e) => {
         const el = e.target;
         if (!el || !match(el)) return;
@@ -1385,7 +1696,7 @@ const installFieldScanCapture = ({ match, isScanPayload, onScan, labels = false,
             if (labels) {
                 const keys = inStep(el, now) ? run.keys : null;
                 run = null;
-                let k = keys ? labelFrom(keys) : -1;
+                let k = keys ? labelFrom(keys, el) : -1;
                 // A burst: the run's last keys (its caret is put back too).
                 if (k < 0 && keys && looksScanned && keys.length >= payload.length
                     && keys.slice(keys.length - payload.length).map((x) => x.k).join('') === payload) {
@@ -1394,13 +1705,14 @@ const installFieldScanCapture = ({ match, isScanPayload, onScan, labels = false,
                 if (k < 0 && keys && !looksScanned) k = digitsFrom(keys, now);
                 if (k >= 0) {
                     // A box that takes this text keeps it, its Enter and all (66.4).
-                    if (keep && keep(keys.slice(k).map((x) => x.k).join(''), el)) return;
+                    const text = keys.slice(k).map((x) => x.k).join('');
+                    if (keep && keep(text, el)) { takeInstead(el, text); return; }
                     sendFrom(e, el, keys, k, now);
                     return;
                 }
             }
             if (!looksScanned) return;   // a real entry — let the field's own handler run
-            if (keep && keep(payload, el)) return;
+            if (keep && keep(payload, el)) { takeInstead(el, payload); return; }
             e.preventDefault();
             e.stopImmediatePropagation();
             stampScanEnter(now);
@@ -1574,7 +1886,10 @@ const installWeightScanCapture = ({ match, onScan }) => {
         // bare label's dashes), so that is set back too (round 7).
         if (el.value === value && !(el.validity && el.validity.badInput)) return;
         el.value = value;
-        el.dispatchEvent(new Event('input', { bubbles: true }));
+        // fccPutBack: a scan's keys taken back, no person's input (empty_weight_field.js).
+        const said = new Event('input', { bubbles: true });
+        said.fccPutBack = true;
+        el.dispatchEvent(said);
     };
     // Where a label starts among the letters before its ':' (or '/'): at the
     // longest prefix the scan path reads that they end with, else at the first
@@ -1853,9 +2168,10 @@ window.looksLikeScanPayload = (txt) =>
 // Backlog's; shared since Group 70d.1, when the print queue window's Printer and Look took
 // it too). `root`: the window; `names`: {selectId: the name its toast says}; `read(sel)`:
 // what a change of `sel` does, run once the keys that made it are judged a person's (a
-// change they made is stopped before the window's own change handlers until then). The
+// change they made is stopped before the window's own change handlers until then); without
+// one, those handlers hear it then (Group 73). The
 // rules are the Backlog's, word for word (inv_backlog.js says why each is so).
-window.fccGuardDropdowns = (root, names, read) => {
+window.fccGuardDropdowns = (root, names, read = (sel) => sel.dispatchEvent(new Event('change', { bubbles: true }))) => {
     if (!root || root._fccSelectGuard || !names || typeof read !== 'function') return;
     root._fccSelectGuard = true;
     const RESET_MS = 2000;
@@ -1940,6 +2256,7 @@ window.fccGuardDropdowns = (root, names, read) => {
         }
         if (e.key.length !== 1) return;
         if (!ongoing) {
+            run = null;
             readNow();                         // an earlier run's change, past its 2 s
             run = { el: sel, keys: [], scan: false };
         }
@@ -2158,11 +2475,15 @@ window.fccPrusaKeepWords = (keep, grams) => {
 // own, or after one key typed 500 ms or more before it, is a person's). A Space while the
 // keys typed hold a ':' or '/' is the label's (a place id may hold a Space); a key a person
 // moves with, any other Space, a click, and a pause over 2 s start afresh.
+// A window whose keys never reach the page (SweetAlert2 stops them at its popup) marks its
+// popup `data-fcc-scan-keys`, and a scan typed on one of its buttons is read the same way
+// (Group 73: its Enter pressed Force Move, and the spool went to the place picked there).
 (() => {
     const keys = { buf: '', first: 0, last: 0 };
     const PERSON = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab', 'Home', 'End',
         'PageUp', 'PageDown', 'Backspace', 'Delete', 'Escape'];
-    const onRadio = (t) => !!(t && t.matches && t.matches('input[type="radio"][data-fcc-scan-radio]'));
+    const inPopup = (t) => !!t.closest('[data-fcc-scan-keys]') && !t.matches('input, textarea, select');
+    const onRadio = (t) => !!(t && t.matches && (t.matches('input[type="radio"][data-fcc-scan-radio]') || inPopup(t)));
     document.addEventListener('keydown', (e) => {
         if (!onRadio(e.target)) { keys.buf = ''; return; }
         if (e.ctrlKey || e.altKey || e.metaKey) return;
@@ -2290,12 +2611,153 @@ window.escAttr = escAttr;
 // Spoolman 0.27). MUST match spoolman_api.DELETE_EXTRA_SENTINEL.
 window.FCC_DELETE_EXTRA = '__FCC_DELETE_EXTRA__';
 
-const showToast = (msg, type = 'info', duration = 2000) => {
+// How long a toast stays when its caller names no time (Group 71.6): long enough to read.
+// It was 2 s whatever it said, so an error raised without one was gone before anyone read
+// it. A caller's own time wins; an error's is 7 s at least (tests/test_toast_durations.py).
+const TOAST_MS = { error: 7000, warning: 7000, success: 4000, info: 4000 };
+
+// --- A CLICK ON A TOAST CLEARS IT AND GOES NO FURTHER (Group 71.6b; Derek, 2026-12-26, (a)) ---
+// The toast layer took no pointer at all, so "Click to dismiss" pressed whatever lay under the
+// toast: on a red one over a box's slots it put a spool in one, and the toast stayed. A toast
+// takes the pointer now (global.css; the space between two lets a click through), and nobody
+// hears a press on one but the page's capture-phase listeners of its pointerdown
+// (fccShieldNextPress's recorder, on window as these are). Its mousedown does nothing, so the keyboard stays
+// in the box it was in. The second press of its double click is shielded, or it would land on
+// what lay under the toast; a quick run of presses that began on something else (a double click
+// that raised the toast, or closed what lay over it) clears nothing. A press that began on the
+// page is the page's to its end, whatever comes up under it.
+//
+// The stack stands in the middle of the page, so a toast that joins it or leaves it moves the rest
+// from under a click on its way: to one of them, or to what one has just uncovered. So (Group 71's
+// review) a press goes by how the stack stood before the first change of the last TOAST_CHANGED_MS
+// (`_toastAt`), because nobody sees a change and presses by it sooner:
+// - where a toast was, it is that toast's, wherever it is now. Once that one has gone, it is the
+//   page's, unless another toast lies there now: nobody aimed at what the two have covered;
+// - anywhere else it is the page's, whatever has come up there: they all let presses through that
+//   long.
+// One a person clears leaves its room to the others until TOAST_ROOM_MS after the last of them, or
+// until another comes or ends, so they stay put while they are cleared one by one. One that ends
+// by itself, gone from sight at once, keeps the presses of its first TOAST_ENDED_MS.
+const TOAST_CHANGED_MS = 400;      // as the print queue's window holds a press off what has just moved
+const TOAST_ROOM_MS = 1000;
+const TOAST_ENDED_MS = 200;
+let _toastsStood = [];             // how they stood before each change: { toasts: [{ el, place }], letting: what lets presses through since }
+let _toastRooms = [];              // what those a person cleared have left in the stack, and the timer that closes them
+let _toastRoomsEnd = 0;
+let _toastPress = null;            // the last press, when it was a toast's: { el, clears, at }
+const _toasts = (which) => Array.from((document.getElementById('toast-container') || {}).children || [])
+    .filter((el) => /\btoast-msg\b/.test(el.className) && which(el.style));
+const _toastsTaking = () => _toasts((style) => !style.pointerEvents);      // up, or over a moment ago
+const _stillLetting = (stood) => stood.letting.some((a) => a.playState !== 'finished');
+// Where a toast stands in the stack: it is drawn smaller while it pops in.
+const _placeOf = (el) => {
+    const c = document.getElementById('toast-container').getBoundingClientRect();
+    const left = c.left + el.offsetLeft, top = c.top + el.offsetTop;
+    return { left, top, right: left + el.offsetWidth, bottom: top + el.offsetHeight };
+};
+const _pressIn = (e, place) => e.clientX >= place.left && e.clientX <= place.right
+    && e.clientY >= place.top && e.clientY <= place.bottom;
+// Every change of the stack is made here.
+const _changeToasts = (change) => {
+    const toasts = _toastsTaking().map((el) => ({ el, place: _placeOf(el) }));
+    change();
+    _toastRooms.splice(0).forEach((room) => room.remove());
+    const letting = _toastsTaking().filter((el) => !!el.animate).map((el) => el.animate({ pointerEvents: ['none', 'none'] }, TOAST_CHANGED_MS));
+    _toastsStood = _toastsStood.filter(_stillLetting).concat({ toasts, letting });
+};
+// `ended`: its time is over. Else a person cleared it (a click, an Escape, a screen reader's press).
+const _clearToast = (el, ended) => {
+    if (el.style.opacity === '0') return;
+    el.style.opacity = '0';
+    // On its way out it catches nothing, but for a click that was on its way to it (above).
+    if (ended) setTimeout(() => { el.style.pointerEvents = 'none'; }, TOAST_ENDED_MS);
+    else {
+        el.style.pointerEvents = 'none';
+        clearTimeout(_toastRoomsEnd);
+        _toastRoomsEnd = setTimeout(() => _changeToasts(() => {}), TOAST_ROOM_MS);
+    }
+    setTimeout(() => {
+        if (ended || !_toasts((style) => style.opacity !== '0').length) {
+            _changeToasts(() => el.remove());
+            return;
+        }
+        const room = document.createElement('div');
+        room.className = 'toast-room';
+        room.style.cssText = `height:${el.offsetHeight}px;margin-bottom:${getComputedStyle(el).marginBottom}`;
+        el.replaceWith(room);
+        _toastRooms.push(room);
+    }, 300);
+};
+// The toasts up now, taken off for a question that opens over them (Group 72); the function it
+// returns says them again, each for its whole time.
+const _holdToasts = () => {
+    const up = _toastsTaking().filter((el) => el.style.opacity !== '0' && el._fccSaid);
+    up.forEach((el) => _clearToast(el, true));
+    return () => up.forEach((el) => showToast(...el._fccSaid));
+};
+// Whether a toast would be on top at a spot: an overlay lies over them, and keeps its presses.
+const _toastsLieOnTopAt = (x, y) => {
+    const c = document.getElementById('toast-container');
+    const b = c.getBoundingClientRect();
+    const spot = document.createElement('i');
+    spot.style.cssText = `position:absolute;left:${x - b.left - 1}px;top:${y - b.top - 1}px;width:3px;height:3px;pointer-events:auto`;
+    c.appendChild(spot);
+    const on = document.elementFromPoint(x, y) === spot;
+    spot.remove();
+    return on;
+};
+// The toast a press is for (above), or null: the page's.
+const _toastAt = (e) => {
+    const now = _toastsTaking().find((el) => _pressIn(e, _placeOf(el)));
+    const before = _toastsStood.find(_stillLetting);
+    const el = before ? (before.toasts.find((t) => _pressIn(e, t.place)) || {}).el : now;
+    return el && (!el.style.pointerEvents || now) && _toastsLieOnTopAt(e.clientX, e.clientY) ? el : null;
+};
+(() => {
+    if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
+    const hear = window.fccHearFirst;
+    hear('pointerdown', (e) => {
+        const el = _toastAt(e);
+        const press = e.button > 0 ? {} : window.fccLastPress();       // the recorder hears no right or middle press
+        press.onToast = !!el && (!press.first || press.first.onToast);
+        // One that has gone already is cleared: its place only keeps this press from the page.
+        _toastPress = el && { el, clears: press.onToast && !el.style.pointerEvents, at: [e.clientX, e.clientY] };
+        // The page's: the toasts let it through (global.css) till its click, or till the next press.
+        document.body.classList.toggle('fcc-press-on-page', !el);
+    });
+    hear('click', (e) => { if (e.detail) document.body.classList.remove('fcc-press-on-page'); });      // not a key's or code's
+    const root = document.documentElement;
+    if (root && typeof root.addEventListener === 'function') {
+        root.addEventListener('pointerdown', (e) => { if (_toastPress) e.stopImmediatePropagation(); }, true);
+    }
+    ['mousedown', 'pointerup', 'mouseup', 'click', 'dblclick'].forEach((type) => hear(type, (e) => {
+        if (!_toastPress || (type === 'click' && !e.detail)) return;       // a click from a key or from code: no press
+        const { el, clears, at } = _toastPress;
+        // What the browser does by itself: the keyboard moved, a box ticked, a link followed.
+        if (type === 'mousedown' || type === 'click') e.preventDefault();
+        e.stopImmediatePropagation();
+        const letGoThere = () => _pressIn(e, _placeOf(el))
+            || Math.max(Math.abs(e.clientX - at[0]), Math.abs(e.clientY - at[1])) <= 16;
+        if (type === 'click' && clears && letGoThere()) {
+            window.fccShieldNextPress();
+            _clearToast(el);
+        }
+    }));
+})();
+
+const TOAST_LONG_CHARS = 45;        // more is a long toast, in smaller text on a phone (global.css, Group 71.7)
+// `spools` (Group 72): each "#42" it knows is drawn with its swatch and name (fccNameSpools).
+const showToast = (msg, type = 'info', duration, spools = null) => {
+    const stays = Number.isFinite(duration) ? duration : (TOAST_MS[type] || TOAST_MS.info);
     let c = document.getElementById('toast-container');
     if (!c) { c = document.createElement('div'); c.id = 'toast-container'; document.body.appendChild(c); }
     const el = document.createElement('div');
     el.className = 'toast-msg toast-' + type;
+    el._fccSaid = [msg, type, stays, spools];
     el.innerText = msg;
+    if (spools) el.innerHTML = fccNameSpools(msg, spools, { size: 26, edge: '#fff' });
+    // Its names counted; no dataset, no textContent: a node test's stand-in.
+    if (el.dataset && (el.textContent || String(msg)).length > TOAST_LONG_CHARS) el.dataset.long = '1';
     const borderByType = { error: '#f44', warning: '#fc0', success: '#0f0', info: '#00d4ff' };
     el.style.borderColor = borderByType[type] || borderByType.info;
     el.style.cursor = 'pointer';
@@ -2303,13 +2765,11 @@ const showToast = (msg, type = 'info', duration = 2000) => {
     // Click anywhere on the toast dismisses it immediately. The Activity
     // Log is the durable record — toasts are just "here, now" feedback,
     // so getting them out of the way on a click is a clean UX.
-    const dismiss = () => {
-        el.style.opacity = '0';
-        setTimeout(() => el.remove(), 300);
-    };
-    el.addEventListener('click', dismiss, { once: true });
-    c.appendChild(el);
-    setTimeout(dismiss, duration);
+    // From code or a screen reader: a pointer's click never gets here (above).
+    el.addEventListener('click', (e) => { e.stopPropagation(); _clearToast(el); });
+    _changeToasts(() => c.appendChild(el));
+    const dismiss = () => _clearToast(el, true);
+    setTimeout(dismiss, stays);
 };
 // `showToast` is a top-level `const` in this classic (non-module) script, so it
 // lives in the global LEXICAL environment — bare `showToast(...)` resolves, but
@@ -2357,7 +2817,8 @@ if (!window.__fccToastEscapeBound) {
         // mid-fade there's nothing left to dismiss — but we've still safely
         // consumed the keypress so it can't reach the modal.
         const live = toasts.filter((t) => t.style.opacity !== '0');
-        if (live.length) live[live.length - 1].click();
+        // Not through a click: the page's own listeners heard that one, and a key shields no press.
+        if (live.length) _clearToast(live[live.length - 1]);
     }, true);
 }
 
@@ -2414,7 +2875,7 @@ window.withPrinterCheck = (printerName, promise, { timeoutMs = PRINTER_CHECK_TIM
                 setTimeout(() => { if (gen === _printerPillGen) _printerCheckPill(null); }, 4000);
             }
             if (window.logClientEvent) window.logClientEvent(
-                `⚠️ ${name} didn't answer within ${Math.round(timeoutMs / 1000)} s — FCC couldn't check whether it is printing`,
+                `⚠️ ${escHtml(name)} didn't answer within ${Math.round(timeoutMs / 1000)} s — FCC couldn't check whether it is printing`,
                 'WARNING');
             return fallback;
         }
@@ -2485,6 +2946,15 @@ window.isPrinterRowNotHead = (row, rows = null) => {
         && (Array.isArray(r.toolheads) ? r.toolheads : [])
             .some(t => String((t && t.location_id) || '').trim().toUpperCase() === id));
 };
+// A place's row by its id: as written first, else whatever its case, which is how the
+// server finds one. A spool's Location is Spoolman's own text ("lr-mdb-1" typed there),
+// and a scan's answer and the heartbeat give an id in capitals. Null when there is none.
+window.fccPlaceRow = (id) => {
+    const rows = state.allLocations || [];
+    const up = String(id == null ? '' : id).trim().toUpperCase();
+    return rows.find((l) => l.LocationID === id)
+        || (up && rows.find((l) => String(l.LocationID == null ? '' : l.LocationID).trim().toUpperCase() === up)) || null;
+};
 // A multi-slot Dryer Box (the box picker's rows); and a single-slot one,
 // locations_db._is_single_slot_dryer_box's rule (Max Spools "1" or "0"; a blank
 // isn't managed).
@@ -2500,10 +2970,11 @@ window.isSingleSlotBox = (row) => {
 // The browser's copy of locations_db.TOOLHEAD_TYPES, and its only one:
 // tests/test_toolhead_types_one_list.py keeps the two equal and fails on another
 // quoted copy of a head Type in the page's scripts, or a test of a Type for a
-// head Type's words (its rules 2 and 3). A row is a head when its Type, trimmed,
-// is exactly one of these, as most backend reads go (the move engine's one-spool
-// rule, locations_db.validate_slot_targets and the slot-label scan's target check
-// compare it untrimmed). Never a
+// head Type's words (its rules 2 and 3). A row is a head when its Type is exactly
+// one of these: the server reads every row's Type by one rule as it loads the
+// locations file (locations_db.canonical_type, Group 71.4), so one typed
+// ' dryer box ' reaches the page as 'Dryer Box' and no test here needs to allow
+// for spacing or case. Never a
 // substring: a custom "Toolbox" or "MMU Buffer" is no head. Call the helpers
 // when the code runs; never copy the list or keep it from load. The block
 // defines window properties only (a top-level name here would be shared with
@@ -2514,6 +2985,16 @@ window.isToolheadType = (type) => window.TOOLHEAD_TYPES.includes(String(type == 
 // A head, or a Printer row (locations_db.PRINTER_ROW_TYPE).
 window.isHeadOrPrinterType = (type) => window.isToolheadType(type)
     || String(type == null ? '' : type).trim() === 'Printer';
+// A row that holds one spool because it is a head: a toolhead, or a printer that is its
+// own only head (the old Core One shape). Eject mode's place scans and the "two spools on
+// one head" banner each kept a copy (Group 71.4).
+window.isOneSpoolHeadRow = (row) => {
+    if (!row || !window.isHeadOrPrinterType(row.Type)) return false;
+    if (window.isToolheadType(row.Type)) return true;
+    const id = String(row.LocationID || '').toUpperCase();
+    const heads = (row.toolheads || []).map((t) => String((t && t.location_id) || '').toUpperCase()).filter(Boolean);
+    return heads.length > 0 && heads.every((h) => h === id);
+};
 // @fcc-toolhead-types:end
 
 // A client probe of a head, with the pill and the timeout race (every client
@@ -2533,7 +3014,7 @@ window.printerCheckNote = (detail, fallbackName) => {
     if (!detail || detail.known || detail.reason === 'not_in_printer_map' || detail.reason === 'no_toolhead') return '';
     const name = detail.printer_name || fallbackName || 'the printer';
     if (detail.reason === 'no_credentials') {
-        return `ℹ️ FCC has no login for ${name} — add it in Config's printer credentials.`;
+        return `ℹ️ FCC has no login for ${name}: add it in ⚙️ Settings, under 🔌 Printer Connections.`;
     }
     return `ℹ️ Couldn't reach ${name} — FCC can't tell whether it is printing.`;
 };
@@ -2589,6 +3070,33 @@ const setProcessing = (s, opts = {}) => {
 // PrusaLink write. Use for any fetch whose handler toggles setProcessing.
 window.fetchT = (url, opts = {}, ms = 15000) =>
     fetch(url, { ...opts, signal: opts.signal || AbortSignal.timeout(ms) });
+
+// A GET's JSON answer, or why there is none, in words a person reads: { body, why }, one of them
+// null. `so`: what the view can't do without it ("Bin 2's feeds can't be shown").
+window.fccRead = (url, so) => window.fetchT(url).then(async (r) => {
+    const body = await r.json().catch(() => null);
+    if (r.ok && body) return { body, why: null };
+    const said = r.ok ? "FCC's answer couldn't be read" : `FCC answered HTTP ${r.status}`;
+    return { body: null, why: (body && body.msg) || `${said}, so ${so}. Try again in a moment.` };
+}, () => ({ body: null, why: `FCC didn't answer, so ${so}. Try again in a moment.` }));
+
+// Every printer's toolheads, { "<printer>": [{ location_id, position }, …] }: { printers, why }, one
+// of them null. Kept in state.printerMap for a view that redraws; a window that opens reads them
+// again (`fresh`: another browser may have added one). A read that failed is never kept, nor taken
+// for "no printers": the page held an empty list until a reload, and every box's feeds drew as
+// "— None".
+window.fccPrinterMap = (fresh = false) => {
+    if (state.printerMap && !fresh) return Promise.resolve({ printers: state.printerMap, why: null });
+    return window.fccRead('/api/printer_map', "the toolheads can't be listed").then(({ body, why }) => {
+        if (why) return { printers: null, why };
+        state.printerMap = body.printers || {};
+        return { printers: state.printerMap, why: null };
+    });
+};
+
+// Why FCC refused to save a box's feeds, in words: its msg, else what is wrong with each slot's.
+window.fccFeedsRefused = (body) => body.msg || (body.errors || [])
+    .map((e) => `${e.slot === '*' ? '' : `Slot ${e.slot} → `}${e.target}: ${e.reason}`).join('; ') || body.error || 'FCC refused it.';
 
 // L286 final: the click-to-toggle indicator is the only pause path. The
 // old onmouseenter/onmouseleave hover-pause was removed in the dashboard
@@ -2998,6 +3506,77 @@ const rgbText = (hex) => {
 };
 window.rgbText = rgbText;
 
+// --- A LOCATION TYPE'S BADGE (Group 71.5; Derek, 2026-12-26) ---
+// One look a Type wherever its badge is drawn (the Locations list, a location's own window, the
+// parent picker, Settings' 🎨 Location badge colors). The list and the window each looked for
+// words in the Type before, and disagreed: a Tool Head was grey and an MMU Slot red, a Room white
+// in one and grey in the other. The toolheads wear a dark shade of their printer's purple: in the
+// printer's own they all read as printers. A Type a person made up is grey, whatever words are in it.
+// `picked` is the color a person gave the Type in Settings (the row's TypeColor, type_badges.py).
+window.typeBadgeLook = (() => {
+    const mix = (from, to, share) => {
+        const a = hexToRgb(from), b = hexToRgb(to);
+        return '#' + ['r', 'g', 'b'].map(c => Math.round(a[c] + (b[c] - a[c]) * share).toString(16).padStart(2, '0')).join('');
+    };
+    const luminance = (hex) => {
+        const c = hexToRgb(hex);
+        const of = (v) => (v <= 10 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+        return 0.2126 * of(c.r) + 0.7152 * of(c.g) + 0.0722 * of(c.b);
+    };
+    const contrast = (a, b) => {
+        const [low, high] = [luminance(a), luminance(b)].sort((x, y) => x - y);
+        return (high + 0.05) / (low + 0.05);
+    };
+    // A picked color's own words and edge. The words lean toward the color, softer on the eyes
+    // than pure white or black, and turn pure where the color needs it to stay readable (4.5:1
+    // is the least any color gives).
+    const made = new Map();
+    const from = (fill) => {
+        if (!made.has(fill)) {
+            const far = contrast(fill, '#ffffff') >= contrast(fill, '#000000') ? '#ffffff' : '#000000';
+            const ink = [0.82, 0.86, 0.9, 0.94, 0.98].map(share => mix(fill, far, share))
+                .find(soft => contrast(fill, soft) >= 5.5) || far;
+            made.set(fill, { fill, ink, edge: mix(fill, '#ffffff', 0.42) });
+        }
+        return made.get(fill);
+    };
+    const room = { fill: '#f8f9fa', ink: '#212529', edge: '#ffffff', shadow: '0 0 5px rgba(255,255,255,0.5)' };
+    const green = { fill: '#198754', ink: '#ffffff', edge: '#88ff88' };
+    const byType = {
+        'Printer': { fill: '#6f42c1', ink: '#ffffff', edge: '#a98eda' },
+        'Dryer Box': { fill: '#ffc107', ink: '#212529', edge: '#ffffff' },
+        'Storage': { fill: '#0d6efd', ink: '#ffffff', edge: '#8888ff' },
+        'Room': room,
+        'Virtual Room': room,
+        'Wall Shelf': { fill: '#1f5a52', ink: '#ffffff', edge: '#6dd5c9' },
+        'Row': { fill: '#34506e', ink: '#ffffff', edge: '#9ad0ff' },
+        'Section': green,
+        'Shelf': green,
+        'Cart': { fill: '#0dcaf0', ink: '#212529', edge: '#ffffff' },
+        // Unassigned: hollow, since nothing is really there.
+        'Virtual': { fill: 'transparent', ink: '#f8f9fa', edge: '#aaaaaa', border: '2px dashed',
+            shadow: 'inset 0 0 5px rgba(255,255,255,0.2)' },
+        // ❓ Unknown: a yellow caution band.
+        'Unknown': { fill: '#ffc107', ink: '#212529', edge: '#ffd54a', shadow: '0 0 6px rgba(255,193,7,0.6)' },
+    };
+    const head = { fill: '#3d2c66', ink: '#ffffff', edge: '#8f74cc' };
+    const other = { fill: '#6c757d', ink: '#ffffff', edge: '#555555' };
+    return (type, picked) => {
+        const color = normalizeHex(picked);
+        if (color) return from(color);
+        const t = String(type == null ? '' : type).trim();
+        if (window.isToolheadType(t)) return head;
+        return Object.prototype.hasOwnProperty.call(byType, t) ? byType[t] : other;
+    };
+})();
+// The badge: `cls` and `style` are more of each, for the place it is drawn in.
+window.typeBadgeHtml = (type, picked, cls, style) => {
+    const look = window.typeBadgeLook(type, picked);
+    return `<span class="badge${cls ? ` ${cls}` : ''}" style="background-color:${look.fill}; color:${look.ink}; `
+        + `border:${look.border || '1px solid'} ${look.edge}; box-shadow:${look.shadow || '1px 1px 3px rgba(0,0,0,0.5)'};`
+        + `${style ? ` ${style}` : ''}">${window.escHtml(type)}</span>`;
+};
+
 // Group-34 Phase 0 — the shared parent_id tree primitive. The
 // LocationID→parent_id walk was duplicated across _renderLocationsPayload (the
 // LM render), _locDescendants (cycle guard) and _locBreadcrumbChain (the Edit
@@ -3042,6 +3621,7 @@ window.buildLocationTree = function buildLocationTree(rows, opts) {
 // L206: split fetch + render so the bulk-pulse dispatcher can hand
 // pre-fetched data into _renderLocationsPayload without another round-trip.
 let _fetchLocationsInflight = false;
+let _fetchLocationsAgain = false;
 
 // --- reads-1 (Group 52 review): "Spoolman didn't answer" instead of 0/N ------
 // The table's counts come from Spoolman's spool list. When that read fails the
@@ -3340,33 +3920,8 @@ const _renderLocationsPayload = (d, read) => {
                         statusHtml = `<span style="color:#666; font-style:italic; font-weight:bold;">--</span>`;
                     }
 
-                    // 4. Type Badge (Rainbow Logic + Visible Virtual)
-                    let badgeClass = 'bg-secondary';
-                    let badgeStyle = 'border:1px solid #555;';
-
-                    // Color Mapping
-                    const t = l.Type || '';
-                    if (t.includes('Dryer')) { badgeClass = 'bg-warning text-dark'; badgeStyle = 'border:1px solid #fff;'; }
-                    else if (t.includes('Storage')) { badgeClass = 'bg-primary'; badgeStyle = 'border:1px solid #88f;'; }
-                    else if (t.includes('MMU')) { badgeClass = 'bg-danger'; badgeStyle = 'border:1px solid #f88;'; } // toolhead-type-ok: a badge colour only
-                    // L271 Phase 5 — Room > Wall Shelf > Row > Section. Wall Shelf
-                    // + Row are structural groupings; Section is the spool leaf.
-                    // Exact matches MUST precede the generic 'Shelf' includes
-                    // ('Wall Shelf' contains 'Shelf').
-                    else if (t === 'Wall Shelf') { badgeClass = 'bg-secondary'; badgeStyle = 'border:1px solid #6dd5c9; background-color:#1f5a52 !important; color:#fff;'; }
-                    else if (t === 'Row') { badgeClass = 'bg-secondary'; badgeStyle = 'border:1px solid #9ad0ff; background-color:#34506e !important; color:#fff;'; }
-                    else if (t === 'Section') { badgeClass = 'bg-success'; badgeStyle = 'border:1px solid #8f8;'; }
-                    else if (t.includes('Shelf')) { badgeClass = 'bg-success'; badgeStyle = 'border:1px solid #8f8;'; }
-                    else if (t.includes('Cart')) { badgeClass = 'bg-info text-dark'; badgeStyle = 'border:1px solid #fff;'; }
-                    else if (t.includes('Printer') || t.includes('Toolhead')) { badgeClass = 'bg-dark'; badgeStyle = 'border:1px solid #f0f; background-color: #aa00ff !important; color: #fff;'; } // toolhead-type-ok: a badge colour only
-                    else if (t.includes('Room')) { badgeClass = 'bg-light text-dark'; badgeStyle = 'border:1px solid #fff; box-shadow: 0 0 5px rgba(255,255,255,0.5);'; }
-                    // [ALEX FIX] Ghostly, Hollow Look for Virtual
-                    else if (t.includes('Virtual')) { badgeClass = 'bg-transparent text-light'; badgeStyle = 'border:2px dashed #aaa; box-shadow: inset 0 0 5px rgba(255,255,255,0.2);'; }
-                    // 18.1 — Unknown bucket: yellow caution band so the row
-                    // stands out at the bottom of the table.
-                    else if (t.includes('Unknown')) { badgeClass = 'bg-warning text-dark'; badgeStyle = 'border:1px solid #ffd54a; box-shadow: 0 0 6px rgba(255,193,7,0.6);'; }
-
-                    const typeBadge = `<span class="badge ${badgeClass}" style="box-shadow: 1px 1px 3px rgba(0,0,0,0.5); ${badgeStyle}">${escHtml(l.Type)}</span>`;
+                    // 4. Type Badge
+                    const typeBadge = window.typeBadgeHtml(l.Type, l.TypeColor);
 
                     // L271 Phase 3.5: depth-based indent + a real expand/collapse
                     // toggle driven by the tree (entry.hasKids), replacing the
@@ -3473,12 +4028,18 @@ window.toggleLocPinPrinters = () => {
 };
 
 const fetchLocations = () => {
+    // Asked while a read is out: that one may have left before what was just saved (two badge
+    // colors picked one after the other, Group 71.5), so one more goes once it is in.
+    _fetchLocationsAgain = _fetchLocationsInflight;
     if (_fetchLocationsInflight) return;
     _fetchLocationsInflight = true;
     fetch('/api/locations')
         .then(r => r.json().then(d => _renderLocationsPayload(d, _locationsReadFromHeaders(r))))
         .catch(e => console.warn("fetchLocations failed:", e))
-        .finally(() => { _fetchLocationsInflight = false; });
+        .finally(() => {
+            _fetchLocationsInflight = false;
+            if (_fetchLocationsAgain) fetchLocations();
+        });
 };
 window._renderLocationsPayload = _renderLocationsPayload;
 window.fetchLocations = fetchLocations;
@@ -3533,7 +4094,7 @@ window.showGlobalQrModal = (locId) => {
     const safeStr = String(locId).replace(/['"]/g, '');
     generateSafeQR('loc-qr-view-container', "LOC:" + safeStr, 200);
     const labelEl = document.getElementById('loc-qr-view-label');
-    if (labelEl) labelEl.innerText = "LOC:" + safeStr;
+    if (labelEl) labelEl.innerText = safeStr;      // the place's ID, never the code it is drawn from
     
     if (!modals.locQrViewModal) {
         const el = document.getElementById('locQrViewModal');
@@ -3944,12 +4505,15 @@ const isGatingModalOnScreen = (id) => {
     // Shown is not visible: a mountOverlay panel (z 20000) can sit on top of a
     // Bootstrap modal (z 1100), e.g. "Clear entire Buffer?" behind the bulk-move
     // panel. Hit-test the dialog's centre so a CONFIRM scan never fires a dialog
-    // nobody can see (2026-09-12 review).
+    // nobody can see (2026-09-12 review). A toast is no cover: it comes up in the middle of
+    // the screen, over the dialog's own, and since it takes the pointer (Group 71.6b) it would
+    // be the hit, and "Scan to confirm" and Enter would do nothing until it had gone.
     const content = el.querySelector('.modal-content');
     if (!content) return true;
     const r = content.getBoundingClientRect();
     if (!r.width || !r.height) return false;
-    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    const hit = document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+        .find((n) => !n.closest('#toast-container'));
     return !!hit && el.contains(hit);
 };
 window.isGatingModalOnScreen = isGatingModalOnScreen;

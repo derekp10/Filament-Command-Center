@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 import sys
 import threading
+import time
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -2299,7 +2300,8 @@ def test_a_completion_with_no_print_end_read_on_mmu_slots_sharing_one_number_say
     assert rec["unresolved_notes"]["0"].startswith("MMU slots MMU-1 and MMU-2 share one Position"), rec
     offered = {s for h in rec.get("heads_at_end") or [] for s in (h.get("sids") or [h.get("sid")])}
     assert {401, 402} <= offered, rec["heads_at_end"]
-    said = [m for m, lvl in warn_lines if "no spool was charged: MMU slots MMU-1 and MMU-2 share one Position" in m]
+    said = [m for m, lvl in warn_lines if "no spool was charged" in m
+            and "whose MMU slots MMU-1 and MMU-2 share one Position (#401 and #402)" in m]
     assert len(said) == 1, warn_lines
     assert not [m for m, _l in warn_lines if "no spool bound to the toolhead" in m], warn_lines
     assert [rig.used(s) for s in (400, 401, 402)] == [10.0, 10.0, 10.0]
@@ -2550,9 +2552,8 @@ def test_two_shared_mmu_positions_are_named_apart(warn_lines):
         print_deduct.deduct_completed_print(MMU, "m.gcode", JOB, fb_url="http://fb", start_spools={"0": 400, "1": 403})
     said = [m for m, _l in warn_lines if "share one Position" in m]
     assert len(said) == 1, warn_lines
-    assert ("MMU slots MMU-1 and MMU-2 share one Position, and MMU-3 and MMU-4 another, each slot holding a "
-            "spool") in said[0], said
-    assert "pick the spool each line used" in said[0], said
+    assert "whose MMU slots MMU-1 and MMU-2 share one Position (#401 and #402)" in said[0], said
+    assert "whose MMU slots MMU-3 and MMU-4 share one Position (#403 and #404)" in said[0], said
 
 
 def test_the_new_cards_own_grams_ride_the_answer(stamps, warn_lines, quiet_saves):
@@ -2842,8 +2843,8 @@ def test_mmu_words_name_a_head_with_no_spool_beside_a_shared_position(warn_lines
         print_deduct.deduct_completed_print(MMU, "m.gcode", JOB, fb_url="http://fb", start_spools={"0": 400, "1": 400})
     said = [m for m, _l in warn_lines if "share one Position" in m]
     assert len(said) == 1, warn_lines
-    assert ("MMU slots MMU-1 and MMU-2 share one Position, each slot holding a spool, so FCC can't tell which "
-            "slot printed; T1's head had no spool — pick the spool each line used") in said[0], said
+    assert "whose MMU slots MMU-1 and MMU-2 share one Position (#401 and #402)" in said[0], said
+    assert "3.00g on T1 had no spool loaded" in said[0], said
 
 
 def test_a_refused_writes_error_carries_words_for_the_page(stamps, warn_lines, quiet_saves):
@@ -2962,7 +2963,7 @@ def test_a_weighed_row_whose_spool_failed_on_another_line_is_still_named(stamps,
     the print ended and left at 0 g, was never named because #200's pick for XL-2 failed).
     The failed Apply names it once; the retry charges XL-2's 3.60 g."""
     rig = ThreeHeadsOverHTTP(loaded={200: ("XL-1", 100.0)})
-    end = _end_read(rig)
+    end = dict(_end_read(rig), at_s=time.time() - 120)      # weighed after it, and before the Apply that fails
     rig.sm.records["spool"][200]["used_weight"] = 130.0
     stamps.note(200, "the Quick-Weigh", at=end["at_s"] + 60)
     rec, rows = _three_head_cancel_card(rig, end)

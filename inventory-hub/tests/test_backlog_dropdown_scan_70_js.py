@@ -63,7 +63,7 @@ def backlog(isolated_page):
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.set_content(PAGE.format(css=BOOTSTRAP_HIDDEN, modal=_shown_modal()))
     page.add_script_tag(content=PRELUDE + STUBS)
-    for name in ("overlay_mount.js", "inv_core.js", "inv_backlog.js"):
+    for name in ("overlay_mount.js", "inv_core.js", "ui_builder.js", "inv_backlog.js"):
         page.add_script_tag(content=(MODULES / name).read_text(encoding="utf-8"))
     page.add_script_tag(content=_accumulator())        # last, as on the page
     page.evaluate("""() => {

@@ -107,7 +107,8 @@ def search_row(sid, name, location, slot="", is_ghost=False, lost_from=None, arc
     return {"id": sid, "display": display, "display_short": display[len(f"#{sid} "):], "color": "72071C",
             "color_direction": "longitudinal", "slot": slot, "location": location, "is_ghost": is_ghost,
             "remaining": 500, "color_dist": 0, "type": "spool", "archived": archived, "spools_count": None,
-            "details": {"id": sid, "brand": "Some Brand", "material": "PLA", "color_name": name, "weight": 500,
+            "details": {"id": sid, "external_id": "", "brand": "Some Brand", "material": "PLA",
+                        "color_name": name, "weight": 500,
                         "temp": "", "needs_label_print": None, "lost_from": lost_from}}
 
 
@@ -445,7 +446,7 @@ def test_find_opens_from_its_button_and_from_slash_with_the_box_focused(live, en
     two(env)
     begin(live, env)
     open_find(live)
-    assert "Type a name, colour, brand or number." in live.text_content(FIND_BODY)
+    assert "Type a name, color, brand or number." in live.text_content(FIND_BODY)
     assert live.evaluate("(s) => document.querySelector(s).closest('[data-overlay-mount]').dataset.overlayTier",
                          FIND_BOX) == "confirm"
     live.keyboard.press("Escape")                    # closes only Find
@@ -698,7 +699,7 @@ def test_a_search_that_matches_nothing_says_so_and_an_empty_box_shows_the_hint(l
     assert find_state(live) == "empty" and "No spool matches" in live.text_content(FIND_BODY)
     live.fill(FIND_BOX, "")
     live.wait_for_function("(s) => document.querySelector(s).dataset.findState === 'hint'", arg=FIND_BODY)
-    assert "Type a name, colour, brand or number." in live.text_content(FIND_BODY)
+    assert "Type a name, color, brand or number." in live.text_content(FIND_BODY)
 
 
 def test_each_row_says_where_fcc_has_it_and_what_the_audit_says_of_it(live, env):
@@ -722,8 +723,8 @@ def test_each_row_says_where_fcc_has_it_and_what_the_audit_says_of_it(live, env)
 
 def test_a_head_the_locations_list_lacks_reads_from_the_printers_heads(live, env):
     """No Locations list yet (the first seconds after a load, or a head not in it): the
-    printers' heads, state.printerMap in /api/printer_map's shape (inv_loc_mgr.js's
-    fetchPrinterMap: printer name to its heads), say #250 is on a head. Review of
+    printers' heads, state.printerMap in /api/printer_map's shape (inv_core.js's
+    fccPrinterMap: printer name to its heads), say #250 is on a head. Review of
     7e3720f, P-6: RED there, where the map's keys, printer names, were read as head ids
     and the row read "📍 XL-2"."""
     glow(env)

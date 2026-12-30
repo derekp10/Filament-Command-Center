@@ -3,6 +3,7 @@
 **Branch name (when started):** `feature/group-34-location-tree-cluster` (or one sub-branch per phase, merged green before the next — the L271 per-phase pattern; this is a multi-session group).
 **Estimated effort:** LARGE / multi-session (~15–25 hrs). Phase 0 ~2–3h · Phase-5 retirement ~4–6h · add-redesign ~8–12h · (Bulk Moves is its own already-scoped build, adjacent).
 **Risk:** **MEDIUM–HIGH.** Backend prefix-retirement touches safety-critical spool matchers + boot migrations + a new write-time validation gate; the add-redesign is frontend + a shelf-grouping migration change (prod data). Each phase merges green + verifies against the live container before the next.
+**Rules to read first** (`.claude/rules/`): `locations.md`, `boxes-and-feeds.md`, `moves.md`, `log-toasts-and-reads.md`, `dev-and-prod.md`. (What this file calls CLAUDE.md's rows, map or conventions is there since Group 74.)
 
 > **Status: 🚧 IN PROGRESS (PARTIAL) — Phase 0 + Phase-5 retirement + add-redesign S1–S4 built & verified, on `feature/group-34-location-tree-cluster` → merged to `dev` 2026-07-11.** Graduated from the epic planning sprint ([planning-sprint-epic-grouping.md](planning-sprint-epic-grouping.md)). The three constituent epics each have a full phased plan doc (below); this file is the orchestration brief that sequences them into one group and states the shared Phase 0.
 >

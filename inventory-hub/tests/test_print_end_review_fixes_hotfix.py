@@ -166,10 +166,11 @@ def test_a_completion_card_applied_as_shown_reports_the_sets_grams_and_opens_no_
     assert cancel_review_store.get_pending(INDX, f"{JOB}#shortfall") is None
 
 
-def test_without_the_print_end_read_a_shared_spools_split_falls_back_to_plain_rows(logs):
+def test_without_the_print_end_read_a_shared_spools_split_is_a_set_too(logs):
     """No print-end read (a record queued before the hotfix, or a failed read): the
-    head whose split names a spool with another row gets the review's plain rows,
-    so every spool has one row."""
+    head whose split names a spool with another row is a set to split by hand, as with
+    that read. Until Group 72 its last spool got the head's whole grams, with no word of
+    the change."""
     # On d213cf7: AssertionError: assert [229, 230, 230] == [229, 230]
     with Indx() as p:
         start, swap_log = _shared_230(p)
@@ -178,8 +179,9 @@ def test_without_the_print_end_read_a_shared_spools_split_falls_back_to_plain_ro
                 INDX, FILE, JOB, fb_url="http://fb", start_spools=start, swap_log=swap_log)
         assert out["status"] == "pending_spool_changed", out
         rec = _rec()
-    assert sorted(r["sid"] for r in rec["spools"]) == [229, 230]
-    assert sum(r["grams"] for r in rec["spools"]) == pytest.approx(60.0)
+    assert {r["sid"]: r["grams"] for r in rec["spools"]} == {230: 20.0}
+    assert rec["unresolved_usage"] == {"4": 40.0}
+    assert sorted(s["sid"] for s in rec["unresolved_sets"]["4"]) == [229, 230]
     assert rec["auto_split"] is False
 
 

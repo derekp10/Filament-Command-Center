@@ -6,8 +6,12 @@ them. The page's are in test_review_70_series_page.py.
 Offline: the 70c tests' made-up tree of places, print queue and label printers, through
 FCC's own routes."""
 import builtins
+import json
 import os
 import threading
+import time
+
+import pytest
 
 import config_loader  # noqa: E402
 import label_jobs  # noqa: E402
@@ -158,34 +162,48 @@ def test_an_overwrite_of_slot_labels_alone_empties_the_labels_file_or_says_it_co
 
 # --- ⚙️ Settings: two kinds at once ---------------------------------------------------------
 
-def test_two_kinds_changed_at_once_both_stay(places, monkeypatch):
-    """Each pick reads the list, changes its kind and writes the whole list: two at once
-    lost one. The two reads are held until both arrive (or half a second has gone by)."""
-    _rows, cfg = places
-    gate = threading.Barrier(2, timeout=0.5)
+@pytest.fixture
+def config_file(monkeypatch, tmp_path):
+    """A config.json of the test's own, read and written by config_loader itself."""
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"mine": "kept", label_sets.LEAVE_SETTING: ["Wall Shelf"]}), encoding="utf-8")
+    monkeypatch.setattr(config_loader, "get_config_path", lambda: (str(path), "TEST"))
+    monkeypatch.setattr(config_loader, "_BUSY_WAITS", (0, 0))
+    return path
 
-    def read():
-        # The read is what config.json held when it was asked for; it reaches its caller once
-        # both have asked (or half a second has gone by).
-        held = {k: (list(v) if isinstance(v, list) else v) for k, v in cfg.items()}
-        try:
-            gate.wait()
-        except threading.BrokenBarrierError:
-            pass
-        return held
 
-    def write(changes):
-        cfg.update(changes)
-        return True, None
+def _left_out(path, *kinds):
+    return json.loads(path.read_text(encoding="utf-8")) == {"mine": "kept", label_sets.LEAVE_SETTING: sorted(kinds)}
 
-    monkeypatch.setattr(config_loader, "load_config", read)
-    monkeypatch.setattr(config_loader, "_write_merged_config", write)
-    picks = [threading.Thread(target=label_sets.set_kind, args=(kind, "leave")) for kind in ("Section", "Cart")]
+
+def test_two_kinds_changed_at_once_both_stay(config_file, monkeypatch):
+    """Each pick reads the list, changes its kind and writes the whole list: two at once lost
+    one. Each write is slow, so every pick has asked before the first has landed."""
+    write = config_loader._write_config_atomic
+    monkeypatch.setattr(config_loader, "_write_config_atomic", lambda *a: (time.sleep(0.1), write(*a))[1])
+    picks = [threading.Thread(target=label_sets.set_kind, args=(kind, "leave")) for kind in ("Section", "Cart", "Row")]
     for t in picks:
         t.start()
     for t in picks:
         t.join(10)
-    assert sorted(cfg[label_sets.LEAVE_SETTING]) == ["Cart", "Section", "Wall Shelf"]
+    assert _left_out(config_file, "Cart", "Row", "Section", "Wall Shelf")
+
+
+def test_a_settings_file_that_is_only_busy_loses_no_label_default(config_file, monkeypatch):
+    """Found by Group 71's review: a backup program holds the file for one read. FCC then reads
+    its older copy, and a change worked out from that lost the one made last."""
+    assert label_sets.set_kind("Row", "leave")[0] and label_sets.set_kind("Shelf", "leave")[0]
+    left = [1]
+
+    def held(file, mode="r", *a, **k):
+        if str(file) == str(config_file) and "r" in mode and left:
+            left.pop()
+            raise PermissionError(13, "Permission denied", str(file))
+        return open(file, mode, *a, **k)
+
+    monkeypatch.setattr(config_loader, "open", held, raising=False)
+    assert label_sets.set_kind("Cart", "leave")[:2] == (True, None) and left == []
+    assert _left_out(config_file, "Cart", "Row", "Shelf", "Wall Shelf")
 
 
 # --- a print job's stop, and its words -----------------------------------------------------

@@ -104,17 +104,15 @@ class TestCallSitesSurviveAMalformedRow:
     """The three locations_db call sites, each given a poisoned row alongside a
     good one: the bad row must be ignored, the good one must still be read."""
 
-    def test_get_dryer_box_bindings(self, monkeypatch):
+    def test_dryer_box_feeds(self):
         rows = [
             {"LocationID": "PM-DB-BAD", "Type": locations_db.DRYER_BOX_TYPE,
              "extra": "not-a-dict"},
             {"LocationID": "PM-DB-OK", "Type": locations_db.DRYER_BOX_TYPE,
              "extra": {"slot_targets": {"1": "XL-1"}}},
         ]
-        monkeypatch.setattr(locations_db, "load_locations_list", lambda: rows)
-
-        assert locations_db.get_dryer_box_bindings("PM-DB-BAD") == {}
-        assert locations_db.get_dryer_box_bindings("PM-DB-OK") == {"1": "XL-1"}
+        assert locations_db.dryer_box_feeds(rows, "PM-DB-BAD")["slot_targets"] == {}
+        assert locations_db.dryer_box_feeds(rows, "PM-DB-OK")["slot_targets"] == {"1": "XL-1"}
 
     def test_get_bindings_for_machine(self, monkeypatch):
         rows = [

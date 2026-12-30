@@ -9,6 +9,10 @@ One JSON request per line in, one '@@'-prefixed JSON answer per line out.
   Control: url "/__ctl/<op>":
     repoint         {"box", "slot", "to"}           rebind a box slot (None unbinds)
     printing        {"printers": [...]}             which printers PRINT, for every probe
+    print           {"printer", "state", "progress", "job"}   FCC's own monitor looks at that
+                                                    printer, in the middle of a print (Group 72);
+                                                    "state" None: it doesn't answer
+    latch           {"printer"}                     what FCC keeps of that print
     move_probe_fail {"printers": [...]}             the MOVE's probe of these fails (None,
                                                     fail open) while /api/printer_state answers
     move            {"sid", "location", "extra"?}   set a spool's record (another user)
@@ -30,6 +34,27 @@ HUB = SETUP = client = PM = store = sm = None
 app_module = logic = state = None
 FakeSpoolman = LocationsStore = _probe_for = run_move = None
 printing, move_probe_fail, requests_seen = set(), set(), []
+prints = {}     # printer -> {"state", "progress", "job"}: the ones control("print") has put in one
+
+
+def _in_print(printer_name):
+    """The probe's answer for a printer control("print") has put in the middle of a print."""
+    st = prints[printer_name]["state"]
+    return None if st is None else {"state": st, "is_active": st in ("PRINTING", "PAUSING", "RESUMING")}
+
+
+def _look(printer_name):
+    """One look of FCC's monitor at that printer, over the harness's fakes."""
+    import print_monitor
+    import prusalink_api
+    import spoolman_api
+    prusalink_api.get_printer_job = lambda _fb, name: {
+        "job_id": prints[name]["job"], "filename": "/usb/BRACKET.BGC", "progress": prints[name]["progress"]}
+    prusalink_api.print_file_downloads_on = lambda: True
+    print_monitor._fcc_owns_completion_deduct = lambda: True
+    spoolman_api.read_spool_list = lambda allow_archived=False: (sm.all_spools_strict(allow_archived), None)
+    run_move(sm, probe=lambda _url, name: _in_print(name), store=store, printer_map=PM,
+             call=lambda: print_monitor._track_print_edge(printer_name, _in_print(printer_name), "http://fb"))
 
 
 def _start(hub, setup_path):
@@ -81,6 +106,14 @@ def control(op, body):
     if op == "move_probe_fail":
         move_probe_fail = set(body.get("printers") or [])
         return {"ok": True}
+    if op == "print":
+        prints[body["printer"]] = {"state": body.get("state"), "progress": body.get("progress"),
+                                   "job": body.get("job", 1142)}
+        _look(body["printer"])
+        return {"ok": True}
+    if op == "latch":
+        import print_monitor
+        return copy.deepcopy(print_monitor._PRINT_TRACKER.get(body["printer"]) or {})
     if op == "move":
         rec = sm.spools.setdefault(int(body["sid"]), {"location": "", "extra": {}})
         rec["location"] = body["location"]
@@ -110,9 +143,14 @@ def handle(req):
         info = PM.get(th)
         if not info:
             return {"status": 200, "body": {"known": False, "reason": "not_in_printer_map"}}
-        active = info["printer_name"] in printing
-        return {"status": 200, "body": {"known": True, "state": "PRINTING" if active else "IDLE",
-                                        "is_active": active, "printer_name": info["printer_name"]}}
+        if info["printer_name"] in prints:
+            seen = _in_print(info["printer_name"])
+            if seen is None:
+                return {"status": 200, "body": {"known": False, "reason": "prusalink_unreachable"}}
+        else:
+            active = info["printer_name"] in printing
+            seen = {"state": "PRINTING" if active else "IDLE", "is_active": active}
+        return {"status": 200, "body": {"known": True, **seen, "printer_name": info["printer_name"]}}
     if url == "/api/locations":
         return {"status": 200, "body": copy.deepcopy(store.rows)}
     if url.startswith("/api/log_event") or url.startswith("/api/state/buffer"):
@@ -122,7 +160,7 @@ def handle(req):
     def probe(probe_url, printer_name):
         if printer_name in move_probe_fail:
             return None
-        return base(probe_url, printer_name)
+        return _in_print(printer_name) if printer_name in prints else base(probe_url, printer_name)
     resp = run_move(sm, probe=probe, store=store, printer_map=PM,
                     call=lambda: client.open(url, method=method, json=body))
     try:

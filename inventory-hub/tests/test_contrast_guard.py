@@ -572,7 +572,7 @@ def test_audit_find_window_is_readable(page: Page, base_url: str, assert_contras
     expect(find.locator("[data-find-box]")).to_be_focused()
     assert_contrast(find)
     scored = " ".join(o.get("text", "") for o in conftest.contrast_offenders(find, min_ratio=100))
-    for words in ("Find a spool", "A spool here with no label", "Type a name, colour, brand or number.", "Esc closes"):
+    for words in ("Find a spool", "A spool here with no label", "Type a name, color, brand or number.", "Esc closes"):
         assert words in scored, (words, scored)
     find.locator("[data-find-box]").fill("glow")
     expect(find.locator(".fcc-find-row")).to_have_count(len(SEARCH_ROWS))
@@ -972,6 +972,27 @@ def test_manage_read_notice_has_no_gray_on_gray_text(page: Page, open_manage_mod
     expect(notice).to_be_visible(timeout=8000)
     offenders = _notice_offenders(notice, "manage-read-notice")
     assert offenders == [], offenders
+
+
+@pytest.mark.usefixtures("require_server")
+def test_the_feeds_read_notice_is_readable(page: Page, open_manage_modal, assert_contrast):
+    """A dryer box whose feeds FCC couldn't read says why, with ↻ Try again, where its slots would
+    be. Read-only: the read is answered in the page. The slot order's two buttons beside it are
+    off then, and drawn dimmed as any control that is off (Bootstrap's 0.65)."""
+    import conftest
+
+    page.route(f"**/api/dryer_box/{TEST_BOX}/bindings", lambda route: route.fulfill(
+        status=502, content_type="application/json",
+        body='{"error": "locations_unread", "msg": "Couldn\'t read the locations file, so FCC can\'t show PM-DB-1\'s feeds. Try again in a moment."}'))
+    open_manage_modal(TEST_BOX)
+    page.locator("#feeds-toggle-btn").click()
+    notice = page.locator("#feeds-rows .fcc-feeds-unread")
+    expect(notice.get_by_role("button", name="Try again")).to_be_visible(timeout=8000)
+    rows = page.locator("#feeds-rows")
+    seen = " ".join(o["text"] for o in conftest.contrast_offenders(rows, min_ratio=100))
+    assert "Couldn't read the locations file" in seen and "Try again" in seen, f"the notice isn't scored: {seen}"
+    assert_contrast(rows)
+    expect(page.locator("#feeds-body input[type=radio]:enabled")).to_have_count(0)
 
 
 @pytest.mark.usefixtures("require_server")
@@ -1474,7 +1495,7 @@ def test_scan_holding_pickers_notice_lines_are_readable(page: Page, base_url: st
     page.goto(base_url)
     page.wait_for_function("() => typeof window.showLegacySpoolPicker === 'function'"
                            " && typeof _renderParentTreePicker === 'function'")
-    note = "#999 isn't one of the spools listed: pick one of them, print a new label, add a new spool, or Cancel"
+    note = "#999 isn't one of the spools listed: pick one of them, queue a new label, add a new spool, or Cancel"
     page.evaluate("""(note) => {
         const spool = (id) => ({ id, remaining_weight: 800, location: 'ZZ-CONTRAST-1', archived: false, filament_id: 7,
             filament_name: 'Contrast Black', material: 'PLA', vendor_name: 'FCC Test', display: '#' + id });
@@ -1496,7 +1517,7 @@ def test_scan_holding_pickers_notice_lines_are_readable(page: Page, base_url: st
     tree = page.locator("#fcc-parent-tree-picker")
     expect(tree).to_be_visible(timeout=5000)
     page.evaluate("""() => { document.querySelector('#fcc-parent-tree-picker .fcc-tp-flash').textContent =
-        "ZZ-CONTRAST-BOX isn't one of the parents offered here (this location itself, one inside it, or not a place): pick a parent, or Cancel"; }""")
+        "ZZ-CONTRAST-BOX isn't one of the parents offered here (this location itself, one inside it, or not a place): pick a parent, or close the picker with ✕"; }""")
     assert_contrast(tree)
     assert any("fcc-tp-flash" in (o.get("className") or "")
                for o in conftest.contrast_offenders(tree, min_ratio=100)), "the tree picker's notice line was never scored"
@@ -1671,13 +1692,13 @@ def test_the_wizards_tare_from_the_filament_is_readable(page: Page, base_url: st
                            " && document.getElementById('wiz-spool-empty_weight').value === '200'", timeout=15_000)
     conftest.wait_modal_settled(page, "wizardModal")
     toggle = page.locator('button.fcc-wiz-section-toggle[data-bs-target="#wiz-spool-weight-panel"]')
-    expect(toggle.locator(".fcc-wiz-section-summary")).to_have_text("tare 200g ↩ from filament")
+    expect(toggle.locator(".fcc-wiz-section-summary")).to_have_text("1000g left · tare 200g ↩ from filament")
     # The toggle's ▾ is left out, as in the price case: a state glyph, older than 54.
     offenders = [o for o in conftest.contrast_offenders(toggle)
                  if "fcc-wiz-section-chevron" not in (o.get("className") or "")]
     assert offenders == [], offenders
     scored = [o.get("text") for o in conftest.contrast_offenders(toggle, min_ratio=100)]
-    assert "↩ from filament" in scored and any(t.startswith("tare 200g") for t in scored), scored
+    assert "↩ from filament" in scored and any("tare 200g" in t for t in scored), scored
     conftest.close_wizard(page)
 
 
@@ -1849,8 +1870,8 @@ def test_edit_spools_list_of_prusaments_weights_is_readable(page: Page, base_url
                      "blocked": "It has no total on record, so FCC can't tell how much is left on it."}}
     weights = {"success": True, "offer": {
         "updates": {"initial_weight": 1012.0, "spool_weight": 186.0},
-        "rows": [{"key": "initial_weight", "label": "Total (net)", "current": 1000.0, "scanned": 1012.0, "from": "spool"},
-                 {"key": "spool_weight", "label": "Empty spool (tare)", "current": 193.0, "scanned": 186.0,
+        "rows": [{"key": "initial_weight", "label": "Filament when full", "current": 1000.0, "scanned": 1012.0, "from": "spool"},
+                 {"key": "spool_weight", "label": "Empty spool", "current": 193.0, "scanned": 186.0,
                   "from": "filament"}],
         "used": 100.0, "remaining": {"current": 900.0, "new": 912.0}, "blocked": None, "keep": keep}}
     box = _prusament_list_open(page, base_url, weights)
@@ -1950,7 +1971,7 @@ def test_the_dashboards_prusament_keeps_are_readable(page: Page, base_url: str):
            "filament_name": "Prusament PLA Galaxy Black", "filled": [], "conflicts": [],
            "spool_weight": {
                "updates": {"initial_weight": 1065.0},
-               "rows": [{"key": "initial_weight", "label": "Total (net)", "current": 1000.0, "scanned": 1065.0,
+               "rows": [{"key": "initial_weight", "label": "Filament when full", "current": 1000.0, "scanned": 1065.0,
                          "from": "spool"}],
                "used": 300.0, "remaining": {"current": 700.0, "new": 765.0}, "blocked": None,
                "keep": {"default": "used", "weighed": None,
@@ -1966,8 +1987,8 @@ def test_the_dashboards_prusament_keeps_are_readable(page: Page, base_url: str):
     page.locator("#pm-keep-change").click()
     assert conftest.contrast_offenders(window_) == []
     _scored(window_, "When the total changes", "Keep 300 g used", "Keep the grams left",
-            "It has no total on record", "Chosen because", "Spool #9101", "Temps already current",
-            "spec differs from this spool")
+            "It has no total on record", "Chosen because", "Spool #9101",
+            "No blank temperatures to fill in", "weights for this spool differ from FCC's")
     page.locator("#pm-done").click()
     page.wait_for_selector("#fcc-prusament-matched-overlay", state="detached", timeout=5_000)
     # An older FCC's answer: no keeps, so the Remaining line; and temps it filled.
@@ -1976,7 +1997,7 @@ def test_the_dashboards_prusament_keeps_are_readable(page: Page, base_url: str):
     page.evaluate("(r) => window.promptPrusamentMatched(r)", older)
     page.locator("#fcc-prusament-matched-overlay #pm-weight-section").wait_for(timeout=5_000)
     assert conftest.contrast_offenders(window_) == []
-    _scored(window_, "Backfilled", "Remaining", "used 300g kept", "765g")
+    _scored(window_, "Filled in from Prusament's page", "Remaining", "used 300g kept", "765g")
     page.locator("#pm-done").click()
     apply_path = "**/api/spool/prusament_apply_weights"
     for answer, words in (
@@ -2169,6 +2190,35 @@ def test_the_refill_question_is_readable(page: Page, base_url: str):
     scored = [o.get("text") for o in conftest.contrast_offenders(panel, min_ratio=100)]
     assert any("HEAD-1 holds #99 now" in (t or "") for t in scored), scored
     page.locator("#fcc-refill-leave").click()
+
+
+def test_the_mid_print_change_question_is_readable(page: Page, base_url: str):
+    """Group 72: the question after a spool is changed on a toolhead in the middle of a print, at a
+    pause and while it prints: its words with each spool's swatch and name, its two tiles, its
+    answers, the codes' captions and its hint, then the toast that names both spools. Made-up
+    spools; every write is answered in the browser. Each part is proved scored."""
+    import conftest   # local: keeps this file's header out of other branches' merges
+    from test_print_change_question_72_js import _change
+    from test_text_size_guard import _read_only
+    _read_only(page)
+    page.goto(base_url)
+    page.wait_for_function("() => typeof window.askPrintChange === 'function' && typeof state !== 'undefined'")
+    for key, over in (("a", {}), ("b", {"printing": True, "where": "printing"})):
+        page.evaluate("(c) => { window.askPrintChange({ print_changes: [c] }); }", _change(key, **over))
+        panel = page.locator("#fcc-print-change-question .fcc-apc-panel")
+        expect(panel).to_be_visible()
+        assert conftest.contrast_offenders(panel) == [], conftest.contrast_offenders(panel)
+        scored = " ".join(o.get("text") or "" for o in conftest.contrast_offenders(panel, min_ratio=100))
+        for words in ("changed mid-print", "of job 1142", "This print had", "38g before this print", "came off here",
+                      "was on it all along", "Not sure", "FCC had it wrong", "leaves it for the print's review"):
+            assert words.lower() in scored.lower(), (words, scored)
+        page.keyboard.press("Escape")
+        expect(panel).to_have_count(0)
+    page.evaluate("""(spools) => ['success', 'info', 'warning', 'error'].forEach((t) => showToast(
+        '🔁 HEAD-1: #42 came off at ~42% of job 1142, and #229 prints from there.', t, 60000, spools))""", _change()["spools"])
+    toasts = page.locator("#toast-container")
+    expect(toasts.locator(".toast-msg", has_text="Acme PETG (Black)")).to_have_count(4)
+    assert conftest.contrast_offenders(toasts) == [], conftest.contrast_offenders(toasts)
 
 
 @pytest.mark.usefixtures("require_server")
@@ -2664,7 +2714,7 @@ def test_the_weighed_spool_note_on_a_review_card_is_readable(page: Page, base_ur
         status=200, content_type="application/json", body="{}"))
     # (the report cuts each element's text, so each note is found by its start)
     _score(held, ["Weighed after this print ended: 0 g filled in",
-                  "Changed weight after this print ended: check before you Apply"])
+                  "Changed weight after this print ended: check its grams first"])
     _score(partial, ["Weighed after this print ended: 0 g filled in"])
 
 
@@ -3031,3 +3081,106 @@ def test_the_manufacturer_merge_is_readable(page: Page, base_url: str, assert_co
     assert_contrast(q)
     page.keyboard.press("Escape")
     page.keyboard.press("Escape")
+
+
+@pytest.mark.usefixtures("require_server")
+def test_what_settings_copy_buttons_say_is_readable(page: Page, base_url: str, assert_contrast):
+    """Group 71.8: a Copy button in Settings' 🏷️ Label Printers reading "✓ Copied", and the
+    words right under what it copied, both ways: copied, and a copy the browser refused. The
+    printer is made up and nothing is written. (test_label_copy_says_71.py has how they work,
+    and scores the same words with no server.)"""
+    import conftest   # local: keeps this file's header out of other branches' merges
+    from test_text_size_guard import _read_only, _shown
+    _read_only(page, extra_get={"/api/label_printers": {
+        "success": True, "server_now": 1000, "helper_files": "aaa",
+        "printers": [{"id": "p1", "name": "Garage", "token": "made-up", "made_at": 1, "seen_at": None,
+                      "helper_says": "", "pc": "", "files": None, "set_up": "/label-helper/garage",
+                      "waits": "added", "by_hand": False, "token_at": 1}]}})
+    page.goto(base_url)
+    page.wait_for_function("() => typeof window.openConfigModal === 'function'")
+    _shown(page, "configModal", "() => window.openConfigModal()")
+    card = page.locator("#config-label-printers")
+    card.locator('[data-lps-act="hand"]').click()
+    assert_contrast(card)       # the note under the line, there until a press
+    assert "click the line and press Ctrl+C" in " ".join(o.get("text", "") for o in conftest.contrast_offenders(card, min_ratio=100))
+    for refused in (False, True):
+        if refused:
+            page.evaluate("""() => { Object.defineProperty(window, 'isSecureContext', { configurable: true, value: false });
+                document.execCommand = () => false; }""")
+        for act in ("copy_line", "copy"):
+            card.locator(f'[data-lps-act="{act}"]').click()
+            expect(card.locator(f'[data-lps-says="{act}"]')).to_contain_text(
+                "Copied." if not refused else "It wasn't copied" if act == "copy_line" else "wouldn't copy it")
+        assert_contrast(card)
+        scored = " ".join(o.get("text", "") for o in conftest.contrast_offenders(card, min_ratio=100))
+        for words in (("It wasn't copied", "This browser wouldn't copy it") if refused
+                      else ("✓ Copied", "Copied. Paste it in PowerShell", "Copied. Paste it into the helper")):
+            assert words in scored, (words, scored)
+
+
+@pytest.mark.usefixtures("require_server")
+def test_the_location_badges_and_their_colors_in_settings_are_readable(page: Page, base_url: str, assert_contrast):
+    """Group 71.5: every Type's badge in the Locations list, on the page's own styles, a picked
+    color among them, and Settings' 🎨 Location badge colors: its rows, a save that landed, one
+    FCC refused and a list it couldn't read again. The answers are made up, nothing is written.
+    (test_type_badge_71.py and test_type_badge_colors_page_71.py have how they work, and score
+    them with no server.)"""
+    import json
+    import conftest   # local: keeps this file's header out of other branches' merges
+    import locations_db
+    from test_text_size_guard import _hide, _read_only, _shown
+    types = sorted(locations_db.KNOWN_TYPES) + ["Attic", "Parts Bin"]
+    rows = [{"LocationID": f"P-{i}", "Name": f"Place {i}", "Type": t, "Occupancy": "0/1", "Max Spools": "1", "parent_id": None}
+            for i, t in enumerate(types)]
+    rows[-1]["TypeColor"] = "#c3cad3"
+    # FCC's answer always holds this row; the page adds it to one that doesn't.
+    rows.insert(0, {"LocationID": "Unassigned", "Name": "Workbench / Unsorted", "Type": "Virtual", "Occupancy": "0 items",
+                    "Max Spools": 0, "parent_id": None, "Synthesized": True})
+    kinds = [{"kind": "Printer", "types": ["Printer"], "count": 2, "color": None},
+             {"kind": "Tool Head", "types": ["Tool Head", "MMU Slot"], "count": 6, "color": None},
+             {"kind": "Attic", "types": ["Attic"], "count": 1, "color": "#c3cad3"}]
+    read = {"success": True, "kinds": kinds}
+    said = {"GET": read, "POST": {"success": True}}
+    _read_only(page, extra_get={"/api/locations": rows, "/api/dashboard_pulse": {"locations": rows}})
+    page.route("**/api/type_badges", lambda route: route.fulfill(
+        status=200, content_type="application/json", body=json.dumps(said[route.request.method])))
+    page.goto(base_url)
+    page.wait_for_function("() => typeof window.openConfigModal === 'function'")
+
+    _shown(page, "locMgrModal", "() => window.openLocationsModal()")
+    expect(page.locator("#location-table .col-type .badge")).to_have_count(len(rows), timeout=10000)
+    table = page.locator("#location-table")
+    of_badges = lambda found: [o for o in found if "badge" in str(o.get("className") or "") and o["text"] in types]  # noqa: E731
+    assert {o["text"] for o in of_badges(conftest.contrast_offenders(table, min_ratio=100))} == set(types)
+    assert of_badges(conftest.contrast_offenders(table)) == []
+    _hide(page, "locMgrModal")
+
+    _shown(page, "configModal", "() => window.openConfigModal()")
+    card = page.locator("#config-type-colors")
+    expect(card.locator('[data-tc-kind="Attic"] [data-tc-reset]')).to_be_visible()
+    page.evaluate("() => { HTMLInputElement.prototype.click = () => {}; }")       # the browser's color box stays shut
+    pick = """([kind, color]) => { document.querySelector(`#config-type-colors [data-tc-kind="${kind}"] [data-tc-pick]`).click();
+        const i = document.querySelector('#config-type-colors [data-tc-input]'); i.value = color;
+        ['input', 'change'].forEach((t) => i.dispatchEvent(new Event(t, { bubbles: true }))); }"""
+    page.evaluate(pick, ["Printer", "#224466"])
+    expect(card.locator('[data-tc-kind="Printer"] [data-tc-said]')).to_have_text("Saved.")
+    said["POST"] = {"success": False, "msg": "Couldn't save the color for toolheads: a made-up reason."}
+    page.evaluate(pick, ["Tool Head", "#c3cad3"])
+    expect(card.locator('[data-tc-kind="Tool Head"] [data-tc-said]')).to_have_text("Not saved.")
+    expect(page.locator(".toast-msg").last).to_contain_text("a made-up reason")
+    said["GET"] = {"success": False, "msg": "FCC couldn't read the locations file."}
+    page.evaluate("() => window.renderTypeColors()")
+    expect(card.locator("[data-tc-why]")).to_contain_text("The list shows what FCC said last.")
+    page.evaluate(pick, ["Tool Head", "#112233"])
+    expect(card.locator('[data-tc-kind="Tool Head"] [data-tc-said]')).to_have_text("Not saved.")
+    page.evaluate(pick, ["Printer", "#334455"])
+    expect(card.locator('[data-tc-kind="Printer"] [data-tc-said]')).to_have_text("Not saved.")
+    said["POST"] = {"success": True}
+    page.evaluate(pick, ["Printer", "#445566"])
+    expect(card.locator('[data-tc-kind="Printer"] [data-tc-said]')).to_have_text("Saved.")
+    assert_contrast(card)
+    scored = " ".join(o.get("text", "") for o in conftest.contrast_offenders(card, min_ratio=100))
+    for words in ("Each kind of location has its own badge color", "FCC couldn't read the locations file.", "Try again", "2 locations",
+                  "Back to the default", "Change color…", "Saved.", "Not saved.",
+                  "Unassigned, Unknown and locations only Spoolman has keep their own look."):
+        assert words in scored, (words, scored)

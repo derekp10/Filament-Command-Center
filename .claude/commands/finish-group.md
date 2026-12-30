@@ -12,6 +12,7 @@ description: Finish a working group — commit, archive completed items, update 
 **Step 2: Update the Buglist (The Paperwork)**
 * Remove completed items from `Feature-Buglist.md`.
 * Insert them at the **top** of `completed-archive.md` (under the header).
+* A rule this work made, or changed, goes in its topic's file in `.claude/rules/`, in as few words as it takes (CLAUDE.md itself only for what holds everywhere). Its story goes in the archive.
 * **Strict Constraint:** Do not modify any system code during this step.
 
 **Step 3: Update Group Status**

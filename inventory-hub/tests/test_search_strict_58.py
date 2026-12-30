@@ -56,7 +56,8 @@ def test_a_strict_search_spoolman_answered_with_an_error_says_so(fake):
 def test_a_strict_search_spoolman_didnt_answer_says_so(fake):
     fake.down = True
     got = _search("glow").get_json()
-    assert got["success"] is False and got["msg"].startswith("Spoolman didn't answer (")
+    # Never the Python error, its address and all (Group 73: the search panel shows these words).
+    assert got == {"success": False, "msg": "Spoolman didn't answer."}
 
 
 class _NotJson(_Resp):
@@ -108,7 +109,7 @@ def _filaments(query, strict=True):
                                                          **({"strict": "1"} if strict else {})))
 
 
-@pytest.mark.parametrize("how, msg", [("503", "Spoolman answered HTTP 503."), ("down", "Spoolman didn't answer (")])
+@pytest.mark.parametrize("how, msg", [("503", "Spoolman answered HTTP 503."), ("down", "Spoolman didn't answer.")])
 def test_a_strict_filament_search_whose_spool_count_read_fails_says_it_couldnt_search(fake, monkeypatch, how, msg):
     """The docstring's promise for a filament search: its spool counts aren't read as 0.
     No page sends this today. Review of 7e3720f, S-4: RED there (success, every count 0)."""

@@ -220,7 +220,7 @@ def test_a_refused_choice_is_said_in_words_and_logged(client, lines, route, body
 def test_a_choice_spoolman_couldnt_be_reached_for_names_no_address(lines):
     with patch("spoolman_api.requests.get", side_effect=requests.exceptions.ConnectionError(UNREACHED)):
         d = spoolman_api.update_extra_field_choices("filament", "filament_attributes", ["Silk"])
-    assert d == {"success": False, "msg": "“Silk” wasn't added to filament_attributes: FCC "
+    assert d == {"success": False, "msg": "“Silk” wasn't added to Filament Attributes: FCC "
                                           "couldn't reach Spoolman."}, d
     [(level, line)] = lines
     assert level == "WARNING" and "192.168.1.29" in line, "the line keeps the full text"
@@ -229,7 +229,7 @@ def test_a_choice_spoolman_couldnt_be_reached_for_names_no_address(lines):
 def test_a_field_with_no_choices_is_said(lines):
     with patch("spoolman_api.requests.get", return_value=_answer(200, [dict(FIELD, key="other")])):
         d = spoolman_api.update_extra_field_choices("filament", "filament_attributes", ["Silk", "Matte"])
-    assert d == {"success": False, "msg": "Spoolman has no filament_attributes field that takes choices, "
+    assert d == {"success": False, "msg": "Spoolman has no Filament Attributes field that takes choices, "
                                           "so no choice was added."}, d
     [(level, line)] = lines
     assert line.startswith("⚠️ “Silk” and “Matte” weren't added"), line

@@ -36,6 +36,8 @@ test_a_card_for_two_run_out_spools_names_both_and_offers_the_heads_own_spool
 """
 from __future__ import annotations
 
+import pytest
+
 from test_cancel_review_picker_scan_js import _base, pytestmark  # noqa: F401  (pytestmark: skip without node)
 from test_cancel_review_review_fixes_js import _go
 
@@ -276,6 +278,25 @@ def test_a_card_for_two_run_out_spools_names_both_and_offers_the_heads_own_spool
         ("When the print ended", ["#300 — on HEAD-5 when the print ended"]),
         ("When the print started", ["#42 — on HEAD-5 when the print started (ran out, archived)"]),
         ("During the print", ["#229 — on HEAD-5 during the print (ran out, archived)"])], res["groups"]
+
+
+PICK_JS = r"""
+const c = cardOf('l#shortfall'), sel = lineOf(c, 'pos:4').sel;
+return { why: c.querySelectorAll('.fcc-cr-why').map((n) => n.textContent.replace(/\s+/g, ' ').trim()),
+         picked: sel.value, offered: Array.from(sel.options).some((o) => o.value === '42') };
+"""
+
+
+@pytest.mark.parametrize("cause, words, picked", [
+    ({"why": "too_little", "sid": 42}, "#42's record had too little left on HEAD-5", ""),
+    ({"why": "too_little", "sid": 229, "sids": [42, 229]}, "the records of #42 and #229 had too little left on HEAD-5", ""),
+    ({"why": "ran_out", "sid": 42}, "#42's record hit 0 g on HEAD-5", "42")])
+def test_a_spool_with_too_little_left_is_said_and_offered_but_not_picked(tmp_path, cause, words, picked):
+    """A write that failed left #42 its filament, and the card said that its record hit 0 g."""
+    card = _base("l#shortfall", "shortfall", rev=0, unresolved_usage={"4": 65.32},
+                 shortfall_causes={"4": {"archived": False, "toolhead": "HEAD-5", **cause}},
+                 heads_at_end=[{"toolhead": "HEAD-5", "position": 4, "sid": 42, "sids": [42]}])
+    assert _go(tmp_path, PICK_JS, [card]) == {"why": [words], "picked": picked, "offered": True}
 
 
 # --------------------------------------------------------------------------- #

@@ -263,7 +263,7 @@ window.fetchBacklog = () => {
                         </div>
 
                         <div class="ms-2 me-3 flex-shrink-0" style="min-width: 140px; text-align: right;">
-                            <button class="btn btn-success shadow-sm w-100" style="font-weight: bold; border: 1px solid rgba(255,255,255,0.2);" onclick="window.markPrinted(${item.id}, '${item.type}')">
+                            <button class="btn btn-success shadow-sm w-100" style="font-weight: bold; border: 1px solid rgba(255,255,255,0.2);" onclick="window.markPrinted(${item.id}, ${window.SpoolCardBuilder.jsArg(item.type)})">
                                 ✔️ Mark Printed
                             </button>
                         </div>

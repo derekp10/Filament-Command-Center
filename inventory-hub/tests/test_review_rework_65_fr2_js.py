@@ -28,7 +28,7 @@ def test_a_spool_weighed_while_fcc_couldnt_see_the_print_is_headed_as_that(tmp_p
                  "this print's 12.00 g", "known_order": False, "unseen": True})])
     res = run(tmp_path, RESPOND_JS + "return { text: cardOf('a').querySelector('.fcc-cr-weighed').textContent };",
               {"pending": cards, "spools": SPOOLS})
-    assert res["text"].strip().startswith("⚠️ Weighed while FCC couldn’t see the print: check before you Apply"), res
+    assert res["text"].strip().startswith("⚠️ Weighed while FCC couldn’t see the print: check its grams first"), res
     assert "after this print ended" not in res["text"], res
 
 

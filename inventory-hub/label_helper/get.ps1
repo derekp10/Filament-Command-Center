@@ -15,6 +15,7 @@
 #   {{FCC}}/api/label_helper/files/fcc-label-setup.ps1     its set-up
 #   {{FCC}}/api/label_helper/files/fcc-label-helper.ps1    the helper
 #   {{FCC}}/api/label_helper/files/fcc-label-tray.cs       its icon and its window
+#   {{FCC}}/api/label_helper/files/FCC%20label%20helper.cmd     what its Start menu entry opens
 & {
   if ($PSVersionTable.PSEdition -eq 'Core' -and -not $IsWindows) {
     Write-Host 'The label helper runs on Windows: run this line on the Windows PC the label printer is plugged into.' -ForegroundColor Yellow

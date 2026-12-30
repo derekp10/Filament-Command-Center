@@ -1502,7 +1502,7 @@ def _unarchive_destination(existing, prev_loc, remaining):
         if in_use:
             return loc, None
         why = f"FCC couldn't read {lid} from Spoolman" if in_use is None else f"{lid} no longer exists"
-    elif lid in printer_map or str(rows[lid].get('Type', '')).strip() in (locations_db.TOOLHEAD_TYPES | {'Printer'}):
+    elif lid in printer_map or locations_db.is_head_or_printer_type(str(rows[lid].get('Type', '')).strip()):
         try:
             holders = [r.get('id') for r in (get_spools_at_location_detailed_strict(lid) or [])
                        if not r.get('is_ghost') and str(r.get('id')) != str(sid)
@@ -4168,14 +4168,14 @@ def update_extra_field_choices(entity_type, key, new_choices):
     leaves one WARNING Activity Log line naming the choice and the field: the page's
     tag pickers fire these and drop the answers, so a refusal left no trace at all)."""
     sm_url, _ = config_loader.get_api_urls()
-    field = key
+    field = _FCC_EXTRA_FIELD_LABELS.get(entity_type, {}).get(key, key)      # Spoolman's own name, once it is read
     try:
         r = requests.get(f"{sm_url}/api/v1/field/{entity_type}", timeout=5)
         if r.ok:
             fields = r.json()
             target = next((f for f in fields if f['key'] == key), None)
             if target and 'choices' in target:
-                field = target.get('name') or key
+                field = target.get('name') or field
                 updated_choices = list(set(target['choices'] + new_choices))
                 updated_choices.sort()
 
@@ -4188,12 +4188,12 @@ def update_extra_field_choices(entity_type, key, new_choices):
                     return {"success": True, "msg": "Choices updated"}
                 return _choice_refused(new_choices, field,
                                        f"HTTP {post_r.status_code}: {_answer_text(post_r)}")
-            return _choice_refused(new_choices, key, f"Spoolman's {entity_type} fields have no {key} that "
-                                   f"takes choices", f"Spoolman has no {key} field that takes choices, "
+            return _choice_refused(new_choices, field, f"Spoolman's {entity_type} fields have no {key} that "
+                                   f"takes choices", f"Spoolman has no {field} field that takes choices, "
                                    f"so no choice was added.")
         # Group 53.2: a refused field-list read used to fall through to None,
         # which neither add_choice route can read (one answered 500, one `null`).
-        return _choice_refused(new_choices, key, f"the field list answered HTTP {r.status_code}: "
+        return _choice_refused(new_choices, field, f"the field list answered HTTP {r.status_code}: "
                                f"{_answer_text(r)}",
                                f"Spoolman's field list answered HTTP {r.status_code}, so no choice was added.")
     except Exception as e:
@@ -4343,6 +4343,7 @@ def format_spool_display(spool_data):
             "slot": slot,
             "details": {
                 "id": sid,
+                "external_id": ext_id,   # its old label's number, '' for none (Group 71.1)
                 "brand": brand,
                 "material": smart_mat,
                 "color_name": col_name,
@@ -4359,6 +4360,20 @@ def format_spool_display(spool_data):
     except Exception as e:
         state.logger.error(f"Format Error: {e}")
         return {"text": f"#{spool_data.get('id', '?')} Error", "text_short": "Error", "color": "ff0000", "slot": ""}
+
+def spool_ref(spool):
+    """What a question, a toast or a line needs to name a spool (Group 72): {id, name
+    ("Creality PETG (White)"), display (the whole text, its number and old label's too),
+    color, color_direction, grams (left)}. {} when there is no record to name it from."""
+    if not isinstance(spool, dict) or spool.get('id') is None:
+        return {}
+    info = format_spool_display(spool) or {}
+    # `details` comes only with a whole answer: a record with no filament has no name.
+    return {'id': spool['id'], 'name': (info.get('text_short') or '') if info.get('details') else '',
+            'display': info.get('text') or f"#{spool['id']}", 'color': info.get('color') or '',
+            'color_direction': info.get('color_direction') or 'longitudinal',
+            'grams': spool.get('remaining_weight')}
+
 
 def _build_location_match(s, target_loc_upper, check_unassigned=False):
     """Single source of truth for "is spool `s` at (or ghosted to)
@@ -4792,7 +4807,7 @@ def _search_failure_words(e):
     if json_error is not None and isinstance(e, json_error):
         return SEARCH_ANSWER_UNREAD
     if isinstance(e, (requests.exceptions.RequestException, OSError)):
-        return f"Spoolman didn't answer ({e})."
+        return "Spoolman didn't answer."
     return SEARCH_ANSWER_UNREAD
 
 

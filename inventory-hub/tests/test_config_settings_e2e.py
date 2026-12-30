@@ -7,12 +7,11 @@ Closes the acceptance criteria the unit suite can't reach:
 
 NON-DESTRUCTIVE: exercises only the CLIENT-scope pref (localStorage in the test
 browser context), asserts the SERVER inputs merely render, and restores the one
-pref it touches. Save sends every server value to PUT /api/config whether or not
-it changed, and the server rewrites dev's real config.json (and its .bak)
-whenever a value is sent, so every such PUT is answered in the page and recorded
+pref it touches. The server rewrites dev's real config.json (and its .bak)
+whenever a value is sent, so every PUT /api/config is answered in the page and recorded
 (`config_puts`, Group 45, 2026-11-13: the weigh-mode test's Save rewrote Derek's
-dev config.json on every sweep). The server write path is covered by
-test_config_save.py.
+dev config.json on every sweep: Save sent every value until Group 73, and sends only
+what was changed now). The server write path is covered by test_config_save.py.
 """
 from __future__ import annotations
 
@@ -120,16 +119,13 @@ def test_client_weigh_mode_persists_across_reload(page: Page, base_url: str, res
             arg=[WEIGH_KEY, target],
             timeout=5000,
         )
-        # Save's server half went out once, answered in this page (dev's
-        # config.json is untouched), and the client pref was never in it.
+        # A browser's own setting: nothing goes to the server (Group 73: every value the
+        # window showed went out with it).
         page.wait_for_function(
             "() => (document.getElementById('cfgset-status') || {}).textContent === '✓ Saved'",
             timeout=5000,
         )
-        assert len(config_puts) == 1, config_puts
-        values = (config_puts[0] or {}).get("values")
-        assert isinstance(values, dict) and values, config_puts[0]
-        assert WEIGH_KEY not in values, values
+        assert config_puts == []
         # #1: survives a full reload and the reopened select reflects it
         _open_settings(page, base_url, reset_dom_state_js)
         assert page.evaluate("(k) => window.localStorage.getItem(k)", WEIGH_KEY) == target

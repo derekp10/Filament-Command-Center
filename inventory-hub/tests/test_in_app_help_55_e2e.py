@@ -403,16 +403,24 @@ def test_escape_under_the_list_never_asks_force_locations_cancel_question(page: 
 
 
 def test_the_wizards_weigh_from_scale_is_not_the_quick_weigh(page: Page, base_url: str):
-    """The same window draws both; only the Quick-Weigh has the Auto Archive switch."""
+    """The same window draws both; only the Quick-Weigh has the Auto Archive switch. The
+    wizard's has its own help since Group 73: it fills in the wizard's boxes and saves nothing."""
     page.goto(base_url)
     page.wait_for_function("() => typeof window.WeightEntry === 'object' && typeof window.openHelp === 'function'")
     page.evaluate("""() => window.WeightEntry.openModal({ title: 'Weigh from Scale',
         spool: { id: null, initial_weight: 1000, used_weight: 0, display: 'New spool' },
-        empty_spool_weight: 200, showAutoArchive: false, onSubmit: () => {} })""")
+        empty_spool_weight: 200, showAutoArchive: false, helpKey: 'wizard-weigh', onSubmit: () => {} })""")
     page.wait_for_selector("#fcc-weight-entry-overlay", timeout=5000)
     assert page.evaluate("() => !!document.querySelector('#fcc-weight-entry-overlay #fcc-we-auto-archive')") is False
+    assert page.evaluate("() => window.fccHelpContextKey()") == "wizard-weigh"
+    expect(page.locator('#fcc-weight-entry-overlay [data-fcc-help="wizard-weigh"]')).to_be_visible()
+    page.keyboard.press("Escape")
+    # Opened by a caller that names no help, it draws no ? and the ? key opens the full list.
+    page.evaluate("""() => window.WeightEntry.openModal({ title: 'Weigh from Scale',
+        spool: { id: null, initial_weight: 1000, used_weight: 0, display: 'New spool' },
+        empty_spool_weight: 200, showAutoArchive: false, onSubmit: () => {} })""")
+    page.wait_for_selector("#fcc-weight-entry-overlay", timeout=5000)
     assert page.evaluate("() => window.fccHelpContextKey()") is None
-    # No ? either: its caller names no help.
     expect(page.locator("#fcc-weight-entry-overlay [data-fcc-help]")).to_have_count(0)
 
 
@@ -529,14 +537,15 @@ def test_the_move_questions_help_button(page: Page, base_url: str):
 
 def test_only_questions_with_help_draw_a_help_button(page: Page, base_url: str):
     """The ? shows where the ? key gives help: the scan door's question (the move
-    question's help) and the Printer picker's toolhead question (the picker's). Done's
-    question has no help, so no ?, and nothing it draws moves."""
+    question's help), the Printer picker's toolhead question (the picker's) and Done's
+    (its own since Group 73). A question with no help draws no ?, and nothing it draws moves."""
     page.goto(base_url)
     page.wait_for_function(
         "() => typeof window.confirmActivePrint === 'function' && typeof window.fccHelpKeyForOverlayId === 'function'")
     for overlay_id, key in (("fcc-active-print-scan-overlay", "move-question"),
                             ("fcc-head-pick-confirm", "printer-picker"),
-                            ("fcc-audit-done-question", None)):
+                            ("fcc-audit-done-question", "audit-done"),
+                            ("fcc-t-question-with-no-help", None)):
         page.evaluate(THREE_WAY_JS, {"overlay": overlay_id})
         q = page.locator(f"#{overlay_id}")
         expect(q).to_be_visible()

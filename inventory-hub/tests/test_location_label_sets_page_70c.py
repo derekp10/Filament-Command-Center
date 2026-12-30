@@ -46,7 +46,8 @@ def board(isolated_page, client, places, queue, monkeypatch):  # noqa: F811
     rows, cfg = places
     written = []
 
-    def write(changes):
+    def write(change):
+        changes = change(dict(cfg))
         written.append(dict(changes))
         cfg.update(changes)
         return True, None

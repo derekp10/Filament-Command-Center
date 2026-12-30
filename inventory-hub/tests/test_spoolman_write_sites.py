@@ -3,7 +3,7 @@
 Background:
   The 2026-04-26 / 2026-04-27 prod outages were two write-surface bugs: a
   partial `extra` that wiped its siblings, and a write Spoolman rejected whose
-  `None` return nobody read. CLAUDE.md "Spool / Filament write surfaces" holds
+  `None` return nobody read. The rules (.claude/rules/*.md, SECTION) hold
   the rules every write follows and a table of the surfaces, but nothing
   noticed a NEW write: it passed review because it looked like its neighbours,
   and the same class of bug was found again one feature at a time (Derek,
@@ -64,10 +64,11 @@ Three checks:
      a subscript, a result stored in a class body (a class attribute, read as
      `K.R`), `a = b = writer(...)`, and a call through a local alias (`upd =
      spoolman_api.update_spool`, registered as a value, then `upd(...)`).
-  3. The section holds each anchor. A site may carry a doc anchor, a string
-     CLAUDE.md's write-surface section must hold (from the line
-     "## Spool / Filament write surfaces" to "### Weight-entry surfaces"):
-     normally the enclosing function's name, or its endpoint as the table
+  3. The rules hold each anchor. A site may carry a doc anchor, a string "the
+     section" must hold: .claude/rules/spoolman-writes.md whole, and every
+     "## Writes:" section of the other rules files (until Group 74 it was one
+     section of CLAUDE.md, which it is still called after here): normally the
+     enclosing function's name, or its endpoint as its "## Writes:" section
      writes it. A site of update_spool / update_filament / update_vendor or
      their `_or_raise` forms must carry one, and since Group 67.7 (C11) so
      must a create, a delete and a field-schema helper's (NEEDS_DOC_ANCHOR);
@@ -81,8 +82,7 @@ Three checks:
      section doesn't name, or a function renamed under it). A row deleted
      while its anchor still appears elsewhere in the section (another row's
      notes, or the prose) is not seen, and neither is a new call in a function
-     the section already names (check 1 reports that one). This is the first
-     test that reads CLAUDE.md (Derek's OK, 2026-11-09).
+     the section already names (check 1 reports that one).
   And four lists are kept honest: WRITE_FUNCTIONS equals the spoolman_api
   functions that write, so a new writer there is watched from its first call;
   each of them is in exactly one of check 2's groups (FAILS_BY_RETURN_VALUE,
@@ -150,8 +150,8 @@ What counts as a write call site:
   `Class.method`, `<module>` at module level. Never by line number, which
   drifts with every edit above it.
 
-Scope: the flat backend modules, inventory-hub/*.py, non-recursive (CLAUDE.md
-"Backend module map"), as test_requests_timeout_canary.py and
+Scope: the flat backend modules, inventory-hub/*.py, non-recursive
+(.claude/rules/modules.md), as test_requests_timeout_canary.py and
 test_no_direct_extra_patch.py scan; test_*.py and conftest.py there are left
 out, as the image's .dockerignore leaves them out. Every other Python file is
 out of scope. Those that write to Spoolman (2026-12-08):
@@ -216,9 +216,9 @@ from pathlib import Path
 import pytest
 
 INV_HUB = Path(__file__).resolve().parent.parent
-CLAUDE_MD = INV_HUB.parent / "CLAUDE.md"
-SECTION_START = "## Spool / Filament write surfaces"
-SECTION_END = "### Weight-entry surfaces"
+RULES = INV_HUB.parent / ".claude" / "rules"
+WRITES_FILE = "spoolman-writes.md"      # the rules of every write; read whole
+WRITES_HEADING = "## Writes:"           # one write's own section, in its topic's file
 THIS_FILE = "inventory-hub/tests/test_spoolman_write_sites.py"
 
 # spoolman_api's write helpers. test_every_spoolman_api_writer_is_listed keeps
@@ -325,8 +325,8 @@ FAILS_BY_RETURN_VALUE = (RECORD_UPDATES | CREATES_AND_DELETES
 # each of these free of a `return <value>`.
 RETURNS_NOTHING = frozenset({"ensure_required_extras", "ensure_filament_attributes_cleaned",
                              "_check_fcc_fields", "recheck_fields", "start_field_recheck"})
-# Check 3: these sites must carry a doc anchor that CLAUDE.md's write-surface
-# section holds: every record update, and since Group 67.7 (C11) every create,
+# Check 3: these sites must carry a doc anchor that the rules' write sections
+# hold: every record update, and since Group 67.7 (C11) every create,
 # delete and field-schema call, so a new write of any of those kinds can't land
 # without a row. Every other site's anchor is optional (an HTTP line, the helpers'
 # own included, and a wrapper's call), and checked when given.
@@ -425,7 +425,7 @@ Site = collections.namedtuple("Site", "module function callee line discarded")
 # ---------------------------------------------------------------------------
 # The registry: (module, function, callee): (count, doc anchor).
 #
-# The doc anchor is a string CLAUDE.md's write-surface section must hold
+# The doc anchor is a string the rules' write sections must hold
 # (check 3), so a write in a function the section doesn't name can't be
 # registered unnoticed. It is a substring test over the whole section: a row
 # deleted while its anchor still appears elsewhere there (another row's notes,
@@ -489,7 +489,7 @@ WRITE_SITES = {
     ("logic.py", "perform_undo", "logic._undo_filed"): (1, "perform_undo"),
 
     # --- print_deduct.py: print usage and the 🛑 review ---
-    ("print_deduct.py", "_apply_usage_to_printer", "update_spool"): (1, "_apply_usage_to_printer"),
+    ("print_deduct.py", "_charge_spool", "update_spool"): (1, "_charge_spool"),
     ("print_deduct.py", "api_backfill_spool_weights", "update_spool"):
         (1, "/api/backfill_spool_weights"),
     ("print_deduct.py", "api_cancel_deduct_confirm", "update_spool"): (1, "api_cancel_deduct_confirm"),
@@ -1140,7 +1140,7 @@ def scan_backend():
 
 
 # ---------------------------------------------------------------------------
-# The checks, as functions over the scanner's output and CLAUDE.md's text
+# The checks, as functions over the scanner's output and the rules' text
 # ---------------------------------------------------------------------------
 
 def _key_text(key):
@@ -1296,23 +1296,25 @@ class SectionMissing(LookupError):
     pass
 
 
-def write_surface_section(claude_md):
-    """The text of CLAUDE.md's write-surface section, its heading line to the
-    line before its end marker."""
-    lines = claude_md.splitlines()
-    start = next((i for i, line in enumerate(lines) if line.strip() == SECTION_START), None)
-    if start is None:
-        raise SectionMissing(
-            f'CLAUDE.md has no line "{SECTION_START}": the write-surface section moved or '
-            f"was renamed. Point SECTION_START in {THIS_FILE} at its new heading.")
-    end = next((i for i in range(start + 1, len(lines))
-                if lines[i].strip().startswith(SECTION_END)), None)
-    if end is None:
-        raise SectionMissing(
-            f'CLAUDE.md has no line starting "{SECTION_END}" after "{SECTION_START}": the '
-            f"line that ends the write-surface section moved or was renamed. Point "
-            f"SECTION_END in {THIS_FILE} at the heading that now follows the section.")
-    return "\n".join(lines[start:end])
+def write_surface_section(files):
+    """What the rules say of FCC's writes to Spoolman, as one text: WRITES_FILE whole, and each
+    WRITES_HEADING section of the other files, from its heading to the next "## ". `files`:
+    {file name: text}."""
+    if WRITES_FILE not in files:
+        raise SectionMissing(f".claude/rules/ has no {WRITES_FILE}: it moved or was renamed. Point WRITES_FILE in {THIS_FILE} at it.")
+    out, sections = [files[WRITES_FILE]], 0
+    for name in sorted(files):
+        inside = False
+        for line in files[name].splitlines():
+            if line.startswith("## "):
+                inside = line.startswith(WRITES_HEADING)
+                sections += inside
+            if inside and name != WRITES_FILE:
+                out.append(line)
+    if not sections:
+        raise SectionMissing(f'No file in .claude/rules/ has a "{WRITES_HEADING} ..." section: they were renamed. Point '
+                             f"WRITES_HEADING in {THIS_FILE} at their new heading.")
+    return "\n".join(out)
 
 
 def anchor_problems(registry, section):
@@ -1395,7 +1397,7 @@ def wrapper_set_problems(sources, wrappers):
 # ---------------------------------------------------------------------------
 
 REGISTER_RULES = f"""
-Before you register a write, check it against CLAUDE.md "Spool / Filament write surfaces":
+Before you register a write, check it against .claude/rules/{WRITES_FILE}:
   - A partial `extra` on a user-driven edit surface goes through
     spoolman_api.compute_dirty_extras(existing, requested,
     system_managed=spoolman_api.SYSTEM_MANAGED_EXTRAS).
@@ -1408,16 +1410,23 @@ Before you register a write, check it against CLAUDE.md "Spool / Filament write 
     out or sending None.
   - A write reported failed may still have landed (update_spool's timeout is a read
     timeout): re-read the record before calling it failed where that matters.
+  - One that changes a spool's weight holds spoolman_api.spool_lock(sid) from its read to its
+    write, or a print charged in between is written over, and is noted in weigh_stamps. At 0 g
+    left, update_spool archives the spool off its place by itself.
+  - One over the spools of a place takes only those whose own `location` is that place: the
+    place's list also holds the ones loaded from it onto a toolhead (is_ghost) and the ones in
+    places inside it.
   - A field-schema DELETE wipes that extra on every record (Group 36): never add one lightly.
-  - Add a row for it to the write-surface table in CLAUDE.md (or extend the row that covers it).
+  - Give it a "{WRITES_HEADING} ..." section in its topic's file in .claude/rules/ (or extend the
+    section that covers it).
   - If the write is in a helper other backend code calls, and that helper reports a failed write
     only by what it returns (no log line of its own), add the helper to WRAPPER_WRITERS in
     {THIS_FILE}: then each call of it is a site here, and check 2 reports one whose result
     is thrown away.
 Then register it in WRITE_SITES in {THIS_FILE}, under its module:
     ("module.py", "function", "callee"): (count, "doc anchor"),
-where the doc anchor is a string the write-surface section holds (the function's name, or its
-endpoint as the table writes it). It is required for update_spool / update_filament /
+where the doc anchor is a string that section holds (the function's name, or its endpoint as the
+section writes it). It is required for update_spool / update_filament /
 update_vendor and their _or_raise forms; for any other site give one where the section already
 names the function, else None.
 """
@@ -1432,8 +1441,8 @@ def registry_message(new, stale):
         parts.append("Registered write site(s) the code no longer has, or has fewer of:\n  "
                      + "\n  ".join(stale)
                      + f"\nRemove it from the registry (WRITE_SITES in {THIS_FILE}), or lower "
-                       "its count. If the write surface itself is gone, take its row out of "
-                       "CLAUDE.md's write-surface table too.")
+                       f"its count. If the write itself is gone, take its \"{WRITES_HEADING}\" section out of "
+                       ".claude/rules/ too.")
     return "\n\n".join(parts)
 
 
@@ -1485,15 +1494,14 @@ def helper_group_message(problems):
 
 def anchor_message(problems):
     return (
-        "These registered sites' doc anchors are missing, not in CLAUDE.md's write-surface "
-        "section, or name a write helper or wrapper instead of the site:\n  "
+        "These registered sites' doc anchors are missing, not in the rules' write sections, or "
+        "name a write helper or wrapper instead of the site:\n  "
         + "\n  ".join(problems)
-        + "\n\nAdd a row to the table in the section from \"" + SECTION_START + "\" to \""
-        + SECTION_END + "\" (| Module | Endpoint / Function | Notes |: what it writes, whether "
-          "it merges against the live record, how a failure is surfaced), or extend the row "
-          "that covers it, so the section holds the site's doc anchor. Or, if the anchor is "
-          f"wrong, give the site in WRITE_SITES ({THIS_FILE}) the name or endpoint the table "
-          "already uses for it."
+        + f"\n\nGive the write a \"{WRITES_HEADING} ...\" section in its topic's file in .claude/rules/ "
+          "(its module and function, what it writes, whether it merges against the live record, how "
+          "a failure is said), or extend the section that covers it, so it holds the site's doc "
+          f"anchor. Or, if the anchor is wrong, give the site in WRITE_SITES ({THIS_FILE}) the name "
+          "or endpoint its section already uses."
     )
 
 
@@ -1525,7 +1533,7 @@ def test_the_write_surface_section_holds_every_doc_anchor():
     It can't tell which row holds an anchor: a row deleted while its anchor
     still appears elsewhere in the section passes."""
     try:
-        section = write_surface_section(CLAUDE_MD.read_text(encoding="utf-8"))
+        section = write_surface_section({p.name: p.read_text(encoding="utf-8") for p in RULES.glob("*.md")})
     except SectionMissing as e:
         pytest.fail(str(e))
     problems = anchor_problems(WRITE_SITES, section)
@@ -1602,7 +1610,7 @@ def test_a_new_call_site_is_reported_as_unregistered():
     message = registry_message(new, stale)
     for rule in ("compute_dirty_extras", "SYSTEM_MANAGED_EXTRAS", "LAST_SPOOLMAN_ERROR",
                  "_or_raise", "DELETE_EXTRA_SENTINEL", "re-read", "field-schema DELETE",
-                 "write-surface table", "WRITE_SITES"):
+                 "\"## Writes: ...\" section", "WRITE_SITES"):
         assert rule in message, f"the new-site message no longer mentions {rule!r}"
     # Registered, it passes.
     assert registry_problems(found, {("synthetic.py", "handler", "update_spool"): (1, "x")}) == ([], [])
@@ -1885,17 +1893,17 @@ def test_qualified_names_name_the_enclosing_function():
 
 
 def test_an_anchor_missing_from_the_section_is_reported():
-    section = write_surface_section(
-        "# Intro\n"
-        "## Spool / Filament write surfaces\r\n"
-        "| `logic.py` | `known_writer` | Notes |\r\n"
-        "### Weight-entry surfaces (known fragmentation hot-spot)\r\n"
-        "| `x.py` | `after_the_section` | not part of it |\n"
-    )
+    section = write_surface_section({
+        "spoolman-writes.md": "# Writing to Spoolman\r\n## Writes: Delete spool\r\n| `r.py` | `a_known_delete` |\r\n",
+        "moves.md": "# Moves\r\n## The picker\r\n`before_the_section`\r\n## Writes: a move\r\n"
+                    "| `logic.py` | `known_writer` |\r\n\r\nNotes.\r\n## Undo\r\n`after_the_section`\r\n",
+    })
     registry = {
         ("logic.py", "known_writer", "update_spool"): (1, "known_writer"),
         ("logic.py", "unknown_writer", "update_spool"): (1, "unknown_writer"),
         ("logic.py", "after_the_section", "update_spool"): (1, "after_the_section"),
+        ("logic.py", "before_the_section", "update_spool"): (1, "before_the_section"),
+        ("r.py", "a_known_delete", "delete_spool"): (1, "a_known_delete"),
         ("logic.py", "unanchored", "update_filament_or_raise"): (1, None),
         ("logic.py", "a_create", "create_spool"): (1, None),      # needed since Group 67.7
         ("logic.py", "a_named_delete", "delete_spool"): (1, "nowhere"),  # given: checked
@@ -1905,21 +1913,20 @@ def test_an_anchor_missing_from_the_section_is_reported():
         "logic.py  a_create  -> create_spool: no doc anchor",
         "logic.py  a_named_delete  -> delete_spool: 'nowhere' is not in the section",
         "logic.py  after_the_section  -> update_spool: 'after_the_section' is not in the section",
+        "logic.py  before_the_section  -> update_spool: 'before_the_section' is not in the section",
         "logic.py  unanchored  -> update_filament_or_raise: no doc anchor",
         "logic.py  unknown_writer  -> update_spool: 'unknown_writer' is not in the section",
     ]
-    assert "Add a row to the table" in anchor_message(["x"])
+    assert '"## Writes: ..." section in its topic' in anchor_message(["x"])
 
 
 def test_a_write_helpers_own_name_anchors_only_a_site_inside_that_helper():
-    # The section's opening lines name update_spool for every site, so as an
-    # anchor it would hold whatever the table says.
-    section = write_surface_section(
-        "## Spool / Filament write surfaces\n"
+    # The rules of every write name update_spool, so as an anchor it would hold whatever
+    # the write sections say.
+    section = write_surface_section({"spoolman-writes.md":
         "Every code path that calls `spoolman_api.update_spool` or `update_filament` ...\n"
         "- `update_spool_or_raise` raises instead of returning None.\n"
-        "### Weight-entry surfaces\n"
-    )
+        "## Writes: Delete spool\n"})
     registry = {
         ("routes_x.py", "api_new_thing", "update_spool"): (1, "update_spool"),
         ("spoolman_api.py", "update_spool_or_raise", "update_spool"): (1, "update_spool_or_raise"),
@@ -1932,9 +1939,9 @@ def test_a_write_helpers_own_name_anchors_only_a_site_inside_that_helper():
 
 def test_a_moved_or_renamed_section_fails_with_where_to_point():
     with pytest.raises(SectionMissing, match="moved or was renamed"):
-        write_surface_section("## Spool and Filament writes\n### Weight-entry surfaces\n")
-    with pytest.raises(SectionMissing, match="SECTION_END"):
-        write_surface_section("## Spool / Filament write surfaces\n| a | b | c |\n## Next\n")
+        write_surface_section({"moves.md": "## Writes: a move\n"})
+    with pytest.raises(SectionMissing, match="WRITES_HEADING"):
+        write_surface_section({"spoolman-writes.md": "## What is written\n| a | b |\n"})
 
 
 def test_a_new_writer_in_spoolman_api_must_be_listed():
@@ -2075,13 +2082,10 @@ def test_a_thrown_away_wrapper_result_is_reported_and_a_kept_one_is_not():
 
 
 def test_a_wrappers_own_name_anchors_only_a_site_inside_that_wrapper():
-    # The section names _move_write in the rows of the functions that call it,
+    # The sections of the functions that call it name _move_write,
     # so as an anchor it would hold for any new caller.
-    section = write_surface_section(
-        "## Spool / Filament write surfaces\n"
-        "| `logic.py` | `_perform_smart_move_impl` | its writes go through `_move_write` |\n"
-        "### Weight-entry surfaces\n"
-    )
+    section = write_surface_section({"spoolman-writes.md": "", "moves.md":
+        "## Writes: a move\n| `logic.py` | `_perform_smart_move_impl` |\nIts writes go through `_move_write`.\n"})
     registry = {
         ("logic.py", "_move_write", "update_spool"): (1, "_move_write"),          # inside it: fine
         ("logic.py", "_new_thing", "logic._move_write"): (1, "_move_write"),
@@ -2318,8 +2322,8 @@ def test_every_tuple_wrapper_has_its_failure_parts():
 
 LIMITS_CHANGED = (
     "The scanner's limits changed. Bring the docstring's \"Not seen\" list and its "
-    f"\"Counted, though ...\" paragraph in {THIS_FILE} up to date, and CLAUDE.md's write-site "
-    "bullet under Testing (its \"It can't see\" and over-count sentences), then this case.")
+    f"\"Counted, though ...\" paragraph in {THIS_FILE} up to date, and the write-site section of "
+    ".claude/rules/testing-canaries.md (its \"It can't see\" and over-count sentences), then this case.")
 
 
 @pytest.mark.parametrize("source", [

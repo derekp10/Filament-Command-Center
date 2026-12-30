@@ -63,3 +63,12 @@ def test_every_wizard_answer_reader_takes_the_swapped_out_spool_into_the_buffer(
     assert "takeIntoBuffer(" in _body(src, header), (
         f"inv_wizard.js: {header.strip()} reads a wizard move's answer but never calls window.takeIntoBuffer, "
         f"so a Swap's old spool would vanish from this page's buffer on its next save")
+
+
+def test_every_door_asks_about_a_spool_it_changed_mid_print():
+    """Group 72: takeIntoBuffer, which every door above calls, hands the answer to
+    window.askPrintChange; the Quick-Swap tap, which takes nothing into the buffer, asks by
+    itself. A door that asked nothing would leave the change to the print's review, unsaid.
+    Behaviour: test_print_change_question_72_js.py. RED before Group 72."""
+    assert "window.askPrintChange(a)" in _body(_read(MODULES / "inv_core.js"), "window.takeIntoBuffer = ")
+    assert "window.askPrintChange(body)" in _body(_read(MODULES / "inv_quickswap.js"), "const performSwap = ")

@@ -173,7 +173,8 @@ def test_the_backlog_button_takes_the_heartbeats_count_and_polls_only_while_open
     read Spoolman); the window polls only while it is open, and a refresh that
     fails keeps its rows and says so (it used to replace them with the error,
     and the next good answer, matching the last hash, never redrew them)."""
-    res = run(tmp_path, ["inv_backlog.js"], BACKLOG)
+    # ui_builder.js: a row's Mark Printed names its type through SpoolCardBuilder.jsArg (71.2).
+    res = run(tmp_path, ["ui_builder.js", "inv_backlog.js"], BACKLOG)
     # PIN UPDATED DELIBERATELY (Group 57 review, round 2): a count a later read
     # couldn't refresh keeps its number, now marked stale as the ⚠️ Low stock
     # count is (a "?" that takes no room, a dashed border, the words saying
@@ -331,10 +332,12 @@ def test_a_genuinely_empty_box_still_draws_empty(tmp_path):
 GRID = """
 state.printerMap = { 'XL': [{ location_id: 'XL-2', position: 1 }] };
 state.heldSpools = __BUFFER__;
-window.SpoolCardBuilder = { buildCard: (it) => `CARD#${it.id}` };
+window.SpoolCardBuilder.buildCard = (it) => `CARD#${it.id}`;     // its jsArg is the real one (71.2)
 window.makeSwatchHtml = () => '';
 const batches = __BATCHES__;
 window.__respond = (url) => {
+  // The grid reads the printers' toolheads again each time it opens (2026-12-27).
+  if (url === '/api/printer_map') return { body: { printers: state.printerMap } };
   if (url.startsWith('/api/machine/')) return { body: { toolheads: { 'XL-2': [
       { box: 'PM-DB-2', slot: '1', single_slot: true }, { box: 'LR-MDB-1', slot: '2' } ] },
       printer_pool: [{ box: 'LR-MDB-1', slot: '4' }] } };
@@ -362,7 +365,7 @@ DOWN = {"body": {"read_ok": False, "read_error": "couldn't read Spoolman (timeou
 
 
 def _grid(tmp_path, batches, buffer=()):
-    return run(tmp_path, ["inv_quickswap.js"], (GRID
+    return run(tmp_path, ["ui_builder.js", "inv_quickswap.js"], (GRID
                .replace("__BATCHES__", json.dumps(batches))
                .replace("__BUFFER__", json.dumps([{"id": b, "display": f"#{b}"} for b in buffer]))))
 

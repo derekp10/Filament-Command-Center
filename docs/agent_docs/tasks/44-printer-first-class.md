@@ -3,6 +3,7 @@
 **Branch name (when started):** `feature/group-44-printer-first-class`
 **Estimated effort:** LARGE / multi-session. A **design pass comes first** (~1 session, no code), then a migration plus 5–7 build slices.
 **Risk:** **HIGH.** Printer identity is read by the deduct engine, the print monitor's latch, Quick-Swap, the dryer-box bindings, Settings and the Location Manager. A wrong migration mis-charges prints or strands pending reviews. Step 1 of every data-touching slice is a `locations.json` backup.
+**Rules to read first** (`.claude/rules/`): `print-charges.md`, `boxes-and-feeds.md`, `look-and-text.md`, `modules.md`. (What this file calls CLAUDE.md's rows, map or conventions is there since Group 74.)
 
 > **Status: `TODO` — filed 2026-10-12 (`/refresh-groups`). ⛔ DESIGN PASS BEFORE ANY CODE.**
 > Derek, 2026-10-08: *"we should come back and fix this properly with a proper way to add/configure printers, instead of treating them as generic locations, and marrying them up to the toolheads in the settings based on name alone, which cannot be changed after the fact."*

@@ -56,6 +56,25 @@ def _read(p):
     return json.loads(p.read_text(encoding="utf-8"))
 
 
+@pytest.fixture(autouse=True)
+def _short_waits(monkeypatch):
+    """A save reads a file it can't read again for about a second; here with no wait between."""
+    monkeypatch.setattr(config_loader, "_BUSY_WAITS", (0, 0, 0))
+
+
+def _held(monkeypatch, path, times):
+    """The next `times` reads of `path` are refused, as while a backup program holds the file."""
+    left = {"n": times}
+
+    def held(file, mode="r", *a, **k):
+        if str(file) == str(path) and "r" in mode and left["n"] > 0:
+            left["n"] -= 1
+            raise PermissionError(errno.EACCES, "Permission denied", str(file))
+        return open(file, mode, *a, **k)
+
+    monkeypatch.setattr(config_loader, "open", held, raising=False)
+
+
 # --- Criterion #2 ---------------------------------------------------------
 
 def test_load_config_raw_no_defaults_no_uppercase(cfg_file):
@@ -422,6 +441,82 @@ def test_save_refuses_when_corrupt_and_no_backup(cfg_file):
     assert "refus" in result["error"].lower()
 
 
+# --- A file that is only busy, and a change worked out from the file (Group 71.5's review) ---
+# One refused read used to count as a broken file: the save was merged onto the rolling backup,
+# which is older by the save before it, and that one's edit was gone.
+
+def test_a_file_held_for_a_moment_is_waited_for(cfg_file, monkeypatch):
+    assert config_loader.save_config({"sync_delay": 1.5})["ok"] is True
+    _held(monkeypatch, cfg_file, 2)
+    assert config_loader.save_config({"spoolman_port": 7999})["ok"] is True
+    assert _read(cfg_file) == dict(SEED, sync_delay=1.5, spoolman_port=7999)
+
+
+def test_a_file_that_stays_out_of_reach_refuses_the_save_and_is_left_alone(cfg_file, monkeypatch):
+    assert config_loader.save_config({"sync_delay": 1.5})["ok"] is True
+    bak = cfg_file.parent / "config.json.bak"
+    before = cfg_file.read_bytes(), bak.read_bytes()
+    _held(monkeypatch, cfg_file, 99)
+    result = config_loader.save_config({"spoolman_port": 7999})
+    assert result == {"ok": False, "error": config_loader.LAST_CONFIG_ERROR, "saved": []}
+    assert result["error"].startswith("config.json couldn't be read just now, so nothing was saved (")
+    assert result["error"].endswith("). Try again in a moment.")
+    assert (cfg_file.read_bytes(), bak.read_bytes()) == before
+
+
+def test_a_file_an_editor_is_half_way_through_writing_is_read_again(cfg_file, monkeypatch):
+    assert config_loader.save_config({"sync_delay": 1.5})["ok"] is True
+    whole = cfg_file.read_text(encoding="utf-8")
+    cfg_file.write_text(whole[:60], encoding="utf-8")
+    monkeypatch.setattr(config_loader.time, "sleep", lambda _s: cfg_file.write_text(whole, encoding="utf-8"))
+    assert config_loader.save_config({"spoolman_port": 7999})["ok"] is True
+    assert _read(cfg_file) == dict(SEED, sync_delay=1.5, spoolman_port=7999)
+
+
+def test_a_change_can_be_worked_out_from_what_the_file_holds(cfg_file):
+    """A list or a dict of picks, of which one is changed: read and written as one step."""
+    given = []
+
+    def one_more(cfg):
+        given.append(dict(cfg))
+        return {"dryer_slots": cfg["dryer_slots"] + ["PM-DB-3"]}
+
+    assert config_loader._write_merged_config(one_more) == (True, None)
+    assert given == [SEED]
+    assert _read(cfg_file) == dict(SEED, dryer_slots=["PM-DB-1", "PM-DB-2", "PM-DB-3"])
+
+
+@pytest.mark.parametrize("nothing", [None, {}])
+def test_nothing_to_change_writes_nothing(cfg_file, nothing):
+    before = cfg_file.read_bytes()
+    assert config_loader._write_merged_config(lambda cfg: nothing) == (True, None)
+    assert cfg_file.read_bytes() == before
+    assert os.listdir(cfg_file.parent) == ["config.json"]       # no backup rolled, no temp file
+
+
+def test_changes_worked_out_at_once_are_all_kept(cfg_file):
+    import threading as _t
+    ends = []
+
+    def add(i):
+        ends.append(config_loader._write_merged_config(lambda cfg: {"dryer_slots": cfg["dryer_slots"] + [f"B-{i}"]}))
+
+    threads = [_t.Thread(target=add, args=(i,)) for i in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert ends == [(True, None)] * 8
+    assert sorted(_read(cfg_file)["dryer_slots"]) == sorted(["PM-DB-1", "PM-DB-2"] + [f"B-{i}" for i in range(8)])
+
+
+def test_a_change_to_a_broken_file_is_worked_out_from_its_backup(cfg_file):
+    assert config_loader.save_config({"sync_delay": 1.5})["ok"] is True
+    cfg_file.write_text("CORRUPT", encoding="utf-8")
+    assert config_loader._write_merged_config(lambda cfg: {"was": cfg["sync_delay"]}) == (True, None)
+    assert _read(cfg_file) == dict(SEED, was=SEED["sync_delay"])
+
+
 def test_load_neutralizes_secret_sentinel_on_disk(cfg_file):
     # If a REDACTED export is copied into place (instead of imported), the literal
     # sentinel must NOT be served as the real key — load_config treats it as unset
@@ -462,6 +557,8 @@ def test_put_config_good_value_logs_info(client, monkeypatch):
     assert r.status_code == 200
     assert r.get_json()["ok"] is True
     assert any("INFO" in str(a) for a in logs)
+    # The window's name and the setting's, as the person reads them (Group 73: "Config updated: sync_delay").
+    assert [a[0] for a in logs] == ["⚙️ Settings saved: Sync delay (seconds)"]
 
 
 def test_put_config_bad_value_400_logs_error(client, monkeypatch):

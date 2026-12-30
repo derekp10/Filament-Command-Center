@@ -26,7 +26,7 @@ from test_core1_return_ejectall_js import pytestmark, run_js  # noqa: F401  (pyt
 GRID = """
 state.printerMap = { 'XL': [{ location_id: 'XL-2', position: 1 }] };
 state.heldSpools = __BUFFER__;
-window.SpoolCardBuilder = { buildCard: (it) => `CARD#${it.id}` };
+window.SpoolCardBuilder.buildCard = (it) => `CARD#${it.id}`;     // its jsArg is the real one (71.2)
 window.makeSwatchHtml = () => '';
 const answers = __ANSWERS__;
 let machineReads = 0;
@@ -35,6 +35,8 @@ const perBox = (id) => {
   return null;
 };
 window.__respond = (url, method, body) => {
+  // The grid reads the printers' toolheads again each time it opens (2026-12-27).
+  if (url === '/api/printer_map') return { body: { printers: state.printerMap } };
   if (url.startsWith('/api/machine/')) {
     machineReads += 1;
     return { body: { toolheads: { 'XL-2': __ENTRIES__ }, printer_pool: [] } };
@@ -78,7 +80,7 @@ SINGLE = [{"box": "PM-DB-2", "slot": "1", "single_slot": True}]
 
 
 def _grid(tmp_path, answers, entries=SINGLE, buffer=(), click=False, deposit=False):
-    res = run_js(tmp_path, ["inv_quickswap.js"], (GRID
+    res = run_js(tmp_path, ["ui_builder.js", "inv_quickswap.js"], (GRID
                  .replace("__ANSWERS__", json.dumps(answers))
                  .replace("__ENTRIES__", json.dumps(entries))
                  .replace("__BUFFER__", json.dumps([{"id": b, "display": f"#{b}"} for b in buffer]))
@@ -219,6 +221,7 @@ state.allLocations = [row, { LocationID: 'PM-DB-4', Type: 'Dryer Box', 'Max Spoo
                       { LocationID: 'CR-CT-2-R1', Type: 'Cart Row', 'Max Spools': '0' }];
 state.printerMap = { 'INDX': [{ location_id: 'RCOI-1', position: 0 }] };
 window.__respond = (url) => {
+  if (url === '/api/printer_map') return { body: { printers: state.printerMap } };
   if (url.startsWith('/api/machine/')) return { status: 404, body: { toolheads: {} } };
   if (url === '/api/get_contents?id=RCOI-1') return { body: [{ id: 61, display: '#61', location: 'RCOI-1', slot: '' }] };
   if (url === '/api/spools/61') return { body: { success: true, data: { id: 61, location: 'RCOI-1',

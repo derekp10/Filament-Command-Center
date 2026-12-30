@@ -555,8 +555,8 @@ def test_the_yes_counts_a_picked_lines_shortfall_where_the_ledger_does(tmp_path)
     # its second press posts: 54.28 g of T4's set and T6's 8 g.
     posted = [b for b in res["posted"] if b.get("job_id") == "nss"]
     assert len(posted) == 1 and posted[0]["set_ack"] == {"4": 30}, res["posted"]
-    under, over, _picked = print_deduct._lines_left_unplaced(FIXED_PENDING[0], "no_spool", posted[0]["charges"])
-    assert round(sum(under.values()) - sum(over.values()), 2) == 62.28, (under, over)
+    under, _picked = print_deduct._lines_left_unplaced(FIXED_PENDING[0], "no_spool", posted[0]["charges"])
+    assert round(sum(under.values()), 2) == 62.28, under
 
 
 PLAIN_CHANGE_JS = r"""

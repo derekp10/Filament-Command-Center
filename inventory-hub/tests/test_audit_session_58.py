@@ -471,9 +471,9 @@ def test_a_spool_before_a_place_is_refused_in_words(env):
     scan(env, "CMD:AUDIT")
     env["logs"].clear()
     ans = scan(env, "ID:1")
-    assert ans == {"type": "error", "msg": "Scan a Location first!"}
+    assert ans == {"type": "error", "msg": "Scan the label of the place you are auditing first."}
     assert session()["scanned_items"] == []
-    assert any("Scan a Location first!" in m and c == "WARNING" for m, c, _ in env["logs"]), env["logs"]
+    assert any("Scan the label of the place you are auditing first." in m and c == "WARNING" for m, c, _ in env["logs"]), env["logs"]
 
 
 def test_left_counts_the_list_and_never_subtracts_an_extra(env):
@@ -924,9 +924,9 @@ def test_a_broken_locations_file_leaves_a_row_being_read_again_as_it_was(env, mo
     ("https://prusament.com/spool/1234/abcdef0123/", "Scan a spool's FCC label"),
     ("ID:abc", "Invalid Spool ID Format"),                      # an error keeps its own words
     ("LOC:", "Empty Location Code"),
-    ("not a label", "Unknown Code (Use LOC: prefix)"),
+    ("not a label", logic.UNKNOWN_CODE),
     ("CMD:GIBBERISH", "Malformed Command"),
-    ("CMD:EJECT", "Command not allowed in Audit"),
+    ("CMD:EJECT", "That QR does nothing during an audit: finish or cancel the audit first."),
 ])
 def test_every_other_scan_has_its_own_words_and_a_log_line(env, text, words):
     add_spool(env, 1, "LR-MDB-1")
@@ -967,7 +967,7 @@ def test_a_shared_legacy_labels_log_line_escapes_the_label(env, monkeypatch, aud
     monkeypatch.setattr(spoolman_api, "find_spools_by_legacy_id", lambda legacy: copy.deepcopy(records))
     ans = scan(env, "LEG:<B>77")
     assert ans["type"] == "ambiguous" and ans["legacy_id"] == "<B>77"
-    assert log_text(env)[-1] == "⚠️ Legacy ID &lt;B&gt;77 matches 2 spools — pick one to continue"
+    assert log_text(env)[-1] == "⚠️ Old label &lt;B&gt;77 stands for 2 spools: pick the one you have"
 
 
 def test_cmd_audit_during_an_audit_keeps_the_27_5_answer(env):

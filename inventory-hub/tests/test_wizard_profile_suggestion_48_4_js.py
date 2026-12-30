@@ -197,15 +197,29 @@ return { ok, again, posts: __rec.fetches.filter(f => f.method === 'POST').map(f 
 def test_a_failed_add_stops_the_save_and_says_why(tmp_path):
     res = _run(tmp_path, """
 window.__respond = (url) => url === '/api/external/fields/add_choice'
-  ? { status: 502, body: { success: false, msg: 'Spoolman timed out' } } : null;
+  ? { status: 200, body: { success: false, msg: "“Prusament PETG” wasn't added to Slicer Profile: Spoolman refused it: database is locked" } } : null;
 window.wizardSuggestSlicerProfile({ lookup: 'Prusament PETG', source: 'prusament.com' });
 const ok = await window.wizardCommitSuggestedChoices({ extra: { slicer_profile: 'Prusament PETG' } });
 return { ok, toasts: toasts(), status: document.getElementById('wiz-status-msg').innerText };
 """)
     assert res["ok"] is False, res
-    [toast] = res["toasts"]
-    assert toast["type"] == "error" and "Spoolman timed out" in toast["msg"], toast
-    assert "so nothing was saved" in res["status"], res["status"]
+    # RED before Group 73's plain words: the profile and its list were named twice.
+    want = ("“Prusament PETG” wasn't added to Slicer Profile: Spoolman refused it: database is locked. "
+            "Nothing was saved: pick a profile from the list, or Save again.")
+    assert res["status"] == want and [(t["type"], t["msg"]) for t in res["toasts"]] == [("error", f"❌ {want}")], res
+
+
+def test_an_add_with_no_answer_stops_the_save_and_calls_it_neither(tmp_path):
+    """RED before Group 73's plain words: "Couldn't add …", though it may be on the list."""
+    res = _run(tmp_path, """
+window.__respond = (url) => { if (url === '/api/external/fields/add_choice') throw new TypeError('Failed to fetch'); return null; };
+window.wizardSuggestSlicerProfile({ lookup: 'Prusament PETG', source: 'prusament.com' });
+const ok = await window.wizardCommitSuggestedChoices({ extra: { slicer_profile: 'Prusament PETG' } });
+return { ok, status: document.getElementById('wiz-status-msg').innerText };
+""")
+    assert res["ok"] is False and res["status"] == (
+        "FCC didn't answer, so the page can't tell whether the slicer profile \"Prusament PETG\" is on Spoolman's list now. "
+        "Nothing else was saved. Pick a profile from the list, or Save again."), res
 
 
 def test_nothing_is_added_for_a_known_choice_or_a_changed_field(tmp_path):

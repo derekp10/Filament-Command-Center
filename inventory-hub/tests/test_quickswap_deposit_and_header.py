@@ -175,7 +175,7 @@ def test_clicking_box_header_opens_manage_on_that_box(page: Page, open_manage_mo
 
     open_manage_modal(toolhead)
     # Click the dotted-underline anchor inside the grid.
-    link = page.locator(f"#quickswap-grid a[onclick*=\"openManage('{box}')\"]").first
+    link = page.locator("#quickswap-grid a", has_text=box).first
     expect(link).to_be_visible(timeout=8000)
     link.click()
     page.wait_for_timeout(800)

@@ -84,7 +84,7 @@ def test_create_with_a_blank_id_is_refused(monkeypatch, blank):
 
     assert r.status_code == 400, r.get_json()
     body = r.get_json()
-    assert body["success"] is False and "LocationID" in body["error"], body
+    assert body["success"] is False and "needs a Location ID" in body["error"], body
     assert saves == [], "a blank LocationID was persisted"
     assert not any("Created" in m for m, _, _ in logs), logs
 

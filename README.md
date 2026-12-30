@@ -23,7 +23,7 @@ Scanned the wrong spool? **CLEAR** empties the buffer after asking. Or press **D
 
 ### Find a spool
 
-**SEARCH** in the title bar, the round 🔍 button at the bottom left, or the **/** key opens the search: spools or filaments, by material, brand or colour, with colour and weight filters. The 🔍 floats over the page, so it can sit on something you need, such as a QR code: drag it anywhere and it stays there in that browser, and a long press puts it back. The 📡 pill moves the same way: it counts the Live Activity lines that came in since you last tapped it, and a tap shows the log over any open window and clears the count.
+**SEARCH** in the title bar, the round 🔍 button at the bottom left, or the **/** key opens the search: spools or filaments, by material, brand or color, with color and weight filters. The 🔍 floats over the page, so it can sit on something you need, such as a QR code: drag it anywhere and it stays there in that browser, and a long press puts it back. The 📡 pill moves the same way: it counts the Live Activity lines that came in since you last tapped it, and a tap shows the log over any open window and clears the count.
 
 ### Boxes, slots and printers
 
@@ -49,7 +49,7 @@ Open a toolhead from **LOCATIONS**: its **⚡ Quick-Swap** grid shows every box 
 
 ### Printers and what each print used
 
-**Printer Status** shows each printer's state and the spool on each toolhead. With **FCC owns completed-print deduct** turned on in the ⚙️ window's settings (a new install starts with it off), FCC reads a finished print's file from PrusaLink and takes the filament each toolhead used off its spool. A cancelled or unclear print opens a 🛑 review, so you decide what to charge.
+**Printer Status** shows each printer's state and the spool on each toolhead. With **Take finished prints off their spools** turned on in ⚙️ Settings (a new install starts with it off), FCC reads a finished print's file from PrusaLink and takes the filament each toolhead used off its spool. A cancelled or unclear print opens a 🛑 review, so you decide what to charge. Put another spool on a toolhead in the middle of a print, and FCC asks whether the old one came off there or FCC had the wrong one down, so each spool is charged what it printed.
 
 ### Audits and low stock
 
@@ -57,7 +57,7 @@ Open a toolhead from **LOCATIONS**: its **⚡ Quick-Swap** grid shows every box 
 
 ## Help inside the app
 
-Most everyday windows have a **?** button beside their ✕, and a question has one in its top corner: the location list and each place's window, the spool and filament windows, the wizard, weigh-out and the Quick-Weigh, the slot and printer pickers, the load and Quick-Swap questions, the print queue and the label backlog. It opens that window's help: what the window is for, what its buttons and scans do, and its keys. The **?** key does the same for the window on top (outside a text box, where it types a ?), and pressing it again lists every keyboard shortcut and scan command. With no window open, or in one with no help yet (the audit, Low stock, search), **?** lists them all.
+Nearly every window has a **?** button beside its ✕, and most questions have one in their top corner. It opens that window's help: what the window is for, what its buttons and scans do, and its keys. The **?** key does the same for the window on top (outside a text box, where it types a ?), and pressing it again lists every keyboard shortcut and scan command. With no window open, or over a plain yes or no question, **?** lists them all.
 
 ![The help for a location's window](docs/images/readme/help.png)
 
@@ -67,7 +67,7 @@ Most everyday windows have a **?** button beside their ✕, and a question has o
 - **A new install** has no places: add them from **LOCATIONS** with **➕ Add Location**. A printer's toolheads, and its PrusaLink address and API key, go in the title bar's ⚙️ window under **🖨️ Printers & Toolheads**.
 - **Label printing:** add your label printer in ⚙️ Settings, **Label Printers**. It shows how to set up the Windows PC the printer is plugged into: one line to paste into PowerShell, or a file to double-click. That puts a small helper there, a label icon by the clock, which prints what you send from any device. [More about the label helper](inventory-hub/label_helper/README.md).
 - **Live (TrueNAS):** a release is `dev` merged into `main`. `update.sh` runs on the TrueNAS server: it backs up Spoolman, pulls `main`, runs `setup-and-rebuild/setup_fields.py` (Spoolman's extra fields) and restarts the app. It stops, and sends an email, when the Spoolman backup, the pull or the checkout fails. When the field setup or the restart fails, it carries on, emails what failed and ends "FINISHED WITH ERRORS" instead of "COMPLETE".
-- **Tests:** see the Testing section of [CLAUDE.md](CLAUDE.md) (pytest and Playwright on the host; `--offline` for a run that writes nothing).
+- **Tests:** see the Testing section of [CLAUDE.md](CLAUDE.md) and [.claude/rules/testing.md](.claude/rules/testing.md) (pytest and Playwright on the host; `--offline` for a run that writes nothing).
 
 ## Where things are
 
@@ -77,4 +77,4 @@ Most everyday windows have a **?** button beside their ✕, and a question has o
 - `setup-and-rebuild/`: Spoolman's field setup, migrations and the dev reset.
 - [Feature-Buglist.md](Feature-Buglist.md): what is planned and known. Near its top is the **⏸️ PENDING DEREK** section, the hands-on checks only the owner can do; nothing there holds up a release.
 - `docs/agent_docs/`: the working groups and the task file behind each change.
-- [DESIGN.md](DESIGN.md): the dashboard's look. [CLAUDE.md](CLAUDE.md): the rules every change follows.
+- [DESIGN.md](DESIGN.md): the dashboard's look. [CLAUDE.md](CLAUDE.md): the rules every change follows, and where each part's own rules are (`.claude/rules/`).

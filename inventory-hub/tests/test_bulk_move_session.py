@@ -279,7 +279,7 @@ def test_spool_scan_during_session_is_rejected(client):
         r = client.post("/api/identify_scan", json={"text": "ID:42"})
     body = r.get_json()
     assert body["type"] == "error"
-    assert "LOCATION" in body["msg"].upper()
+    assert "scan a place's label" in body["msg"]
 
 
 def test_blocked_dest_surfaces_error_and_keeps_session(client):
@@ -411,7 +411,7 @@ def test_snapshot_enriches_preview_rows(client):
     assert mv["slot"] == "2"
     assert mv["remaining_weight"] == 812.4
     sk = body["preview"]["skipped"][0]
-    assert sk["reason"] == "deployed to a live toolhead"
+    assert sk["reason"] == "loaded on a toolhead"
     assert sk["display"] == "Prusament Galaxy Black"
 
 

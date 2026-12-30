@@ -23,8 +23,8 @@ console.log("🚀 Loaded Module: LOOSE SPOOLS");
 // During an audit a row opens nothing, by Enter or a click: the place would open
 // behind the audit panel. A scan's Enter is left to the scan accumulator
 // (scripts.html), and a scan passes on as ever: this list answers none. A window a
-// scan opens meanwhile closes the list, which would otherwise sit over it (the Low
-// stock list's rule). The legacy picker a scan can open mounts over it instead (same
+// scan opens meanwhile closes the list, which would otherwise sit over it, and so does
+// the slot picker a box's label opens (the Low stock list's rule). The legacy picker a scan can open mounts over it instead (same
 // tier, last mounted), and the list's keys stand down while it is up.
 
 (function () {
@@ -114,6 +114,7 @@ ${P} .fcc-loose-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px
         return `<div class="fcc-loose-panel" role="dialog" aria-modal="true" aria-labelledby="fcc-loose-title" tabindex="-1">
             <div class="fcc-loose-head">
                 <div class="fcc-loose-title" id="fcc-loose-title">🧺 Loose spools</div>
+                ${window.fccHeaderHelpHtml ? window.fccHeaderHelpHtml(OVERLAY_ID, 'list') : ''}
                 <button type="button" class="fcc-loose-close" data-loose-close aria-label="Close">✕</button>
             </div>
             <div class="fcc-loose-sub" data-loose-sub>${esc(WHAT)}</div>
@@ -207,7 +208,7 @@ ${P} .fcc-loose-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px
         const name = String(place.name == null ? '' : place.name);
         const named = name && name !== id ? `<span class="fcc-loose-place-name">${esc(name)}</span>` : '';
         const type = String(place.type == null ? '' : place.type);
-        const tag = `<span class="fcc-loose-tag">${esc(type || 'not in Locations')}</span>`;
+        const tag = `<span class="fcc-loose-tag">${esc(type || (place.listed ? 'no Type' : 'not in Locations'))}</span>`;
         return `<div class="fcc-loose-place" data-loose-place="${esc(id)}">
                 <span>${esc(id)}</span>${named}${tag}<span class="fcc-loose-count">${spools.length}</span>
             </div>${spools.map((s) => _rowHtml(place, s, audit)).join('')}`;
@@ -266,8 +267,9 @@ ${P} .fcc-loose-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px
         }
         if (!handle.element || !handle.element.isConnected) return;   // closed or reopened meanwhile
         if (data && data.read_ok === false) {
-            _showFailure(handle, "Spoolman didn't answer",
-                "FCC couldn't read your spools, so it can't tell which are loose right now. This is not an empty list.",
+            const places = data.unread === 'places';
+            _showFailure(handle, places ? "FCC couldn't read its list of places" : "Spoolman didn't answer",
+                `${places ? 'Without it FCC' : "FCC couldn't read your spools, so it"} can't tell which ${places ? 'spools ' : ''}are loose right now. This is not an empty list.`,
                 data.read_error);
             return;
         }
@@ -400,6 +402,7 @@ ${P} .fcc-loose-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px
         // A window opened meanwhile (by a scan, say) sits under this panel, where
         // nobody can see it: the list gives way.
         handle._looseShows = () => _close(handle, { keepFocus: true });
+        handle.element.fccGiveWay = handle._looseShows;     // to the slot picker too (slot_picker.js)
         document.addEventListener('show.bs.modal', handle._looseShows);
         document.addEventListener('show.bs.offcanvas', handle._looseShows);
         _load(handle);

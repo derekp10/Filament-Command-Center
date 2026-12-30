@@ -3,6 +3,7 @@
 **Branch name (when started):** `feature/group-59-design-samples` (the samples themselves live in `review-samples/`, git-ignored)
 **Estimated effort:** one picture session with Derek (~2–3 h of Claude's work to make the samples), then small builds (~1–3 h each) for the ones he picks.
 **Risk:** **LOW–MEDIUM.** Display only, but the standing order applies: **never restyle without a sample first** (*"my main concern here is that we standing order the wrong look, refactor everything for that look, and then have to revert everything back"*).
+**Rules to read first** (`.claude/rules/`): `look-and-text.md`, `overlays-and-questions.md`, `keys-scanner-and-help.md`, `moves.md`, `manufacturers.md`. (What this file calls CLAUDE.md's rows, map or conventions is there since Group 74.)
 
 > **Status: `TODO` — filed 2026-10-25 (`/refresh-groups`; Derek approved the grouping the same day: "Ok apply the grouping"). Design-first: nothing is built before Derek picks from pictures.** Whenever Derek wants to look; it blocks nothing.
 > Four looks Derek flagged on his 2026-10-22 text-size walk, plus the older strip-card refactor (59.1–59.5), and since 2026-11-16 six more looks (59.6–59.11, a second sitting), made into before / after pictures, one item at a time (his format: images in `review-samples/` as clickable links, never a long doc).
@@ -24,7 +25,7 @@
 | **59.9** | 🎨 *"The app-wide `.btn-outline-danger:hover` is 3.41:1, under AA (found 2026-11-02, Group 58; Derek's eye first). White on `#ff4444` (global.css), on 11 buttons or so… Group 58 fixed only its own button (Bootstrap's own `#dc3545`, 4.53:1). One line in global.css would fix them all, but it changes a look."* | Before / after of two or three of those buttons with Bootstrap's `#dc3545`. |
 | **59.10** | 🟡 *"The vendor editor is hard to find (found 2026-11-11, Derek: 'I completely didn't even see that when I was going in to update an empty weight'). It is a small borderless ✏️ in three places… Its tooltip says 'Edit Manufacturer' while those windows say 'Brand' and 'Vendor'. Wanted: one name everywhere (Derek says 'vendor'), a ✏️ that looks like a button, and maybe a vendor list in Settings."* | The three places as pictures with a button-looking ✏️ and one name; a Settings vendor list as a sketch. Its behaviour bug (an edit not reaching the open windows) is [Group 66](66-wizard-vendor-windows.md) 66.1. |
 | **59.11** | 🎨 *"One mark for 'might not be current', used everywhere (Derek, 2026-10-28)… the dashed border also means 'no box feeds this toolhead'… Wanted: one definitive mark for out of sync / couldn't read / might not be current, used by the stale counts, Group 52's 'couldn't read' notices and Printer Status' '? not read' tiles alike."* Later and optional, the same picture: *"A spinner instead of the dash before a count's first answer (Derek, 2026-10-28: 'Keep the dashes, but a spinner sounds cool too')."* | Two or three candidate marks on each of the three surfaces. |
-| _(pictures for other groups)_ | Looks that other groups build, shown in this session so Derek picks once: [Group 66](66-wizard-vendor-windows.md) 66.7 (the filament's Spool Wt box marks a brand's value as inherited), [Group 71](71-cards-types-toasts.md) 71.5 (the Type badge colours) and 71.7 (a toast holding an unbroken string). | Each picture goes to its own group's build. |
+| _(pictures for other groups)_ | Looks that other groups build, shown in this session so Derek picks once: [Group 66](66-wizard-vendor-windows.md) 66.7 (the filament's Spool Wt box marks a brand's value as inherited), [Group 71](71-cards-types-toasts.md) 71.5 (the Type badge colours) and 71.7 (a toast holding an unbroken string): both shown and picked while Group 71 was built, 2026-12-26, so nothing of them is left here. | Each picture goes to its own group's build. |
 
 > **🔄 2026-11-16 (`/refresh-groups`): 59.6–59.11 added**, so the picture session is now **two sittings** (59.1–59.5, then 59.6–59.11 and the other groups' pictures). The Low stock button's icons instead of words went to the themes ([Group 60](60-phone-and-tags.md) 60.1).
 
@@ -48,6 +49,7 @@
 ## Tests (per build)
 
 - 59.2: `tests/test_qr_under_buttons_js.py` / `_e2e.py` extended to the slot picker's panel (each QR under its button, in QR order); the picker's keyboard idiom (←/→, Enter, Esc) and its scan handling unchanged (`window.enterIsAScan()`).
+- 59.3 and 59.10: Settings and the manufacturer's window have in-app help since Group 73 (`help_texts.js`, `settings` and `vendor-editor`; their ? in their headers): a build that moves or renames a part changes its lines too, and `tests/help_windows_73.py` opens both.
 - 59.1 / 59.3 / 59.5: their existing E2E and visual baselines, recaptured after the look is approved; `tests/test_contrast_guard.py` and `tests/test_text_size_guard.py` on the new surfaces.
 - The full sweep before each merge (frontend).
 

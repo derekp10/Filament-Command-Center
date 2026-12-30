@@ -87,7 +87,7 @@
     };
     const _warn = (msg) => {
         if (typeof showToast === 'function') showToast(msg, 'warning', 7000);
-        if (window.logClientEvent) window.logClientEvent(`⚠️ ${msg}`, 'WARNING');
+        if (window.logClientEvent) window.logClientEvent(`⚠️ ${_esc(msg)}`, 'WARNING');
     };
 
     const _injectStyle = () => {
@@ -180,11 +180,12 @@
         s.statusTimer = setTimeout(() => { line.style.display = 'none'; }, 7000);
     };
 
-    // A refusal: the panel's status line, a 7 s warning toast and an Activity Log line.
+    // A refusal: the panel's status line, a 7 s warning toast and an Activity Log line, which
+    // is HTML: `logText` holds its outside words escaped (Group 71.2).
     const _refuse = (s, text, logText) => {
         _flash(s, text);
         if (typeof showToast === 'function') showToast(text, 'warning', 7000);
-        if (window.logClientEvent) window.logClientEvent(`⚠️ ${logText || text}`, 'WARNING');
+        if (window.logClientEvent) window.logClientEvent(`⚠️ ${logText || _esc(text)}`, 'WARNING');
     };
 
     // D2: a bulk move or an audit started while the picker was open. Location
@@ -199,7 +200,7 @@
         if (!s || s.settled) return;
         const msg = `Slot picker closed: ${what} started, so nothing was placed`;
         if (typeof showToast === 'function') showToast(msg, 'warning', 7000);
-        if (window.logClientEvent) window.logClientEvent(`⚠️ ${msg}`, 'WARNING');
+        if (window.logClientEvent) window.logClientEvent(`⚠️ ${_esc(msg)}`, 'WARNING');
         _finish(s, null);
     };
 
@@ -298,7 +299,7 @@
         if (boxSlot && d.blocked) {
             // D4: greyed out, never picked; the panel says why.
             _refuse(s, `${t.box} slot ${t.slot}: ${d.blocked}`,
-                `Slot picker: ${t.box} slot ${t.slot} can't take #${s.model && s.model.spool}: ${d.blocked}`);
+                `Slot picker: ${_esc(t.box)} slot ${_esc(t.slot)} can't take #${s.model && s.model.spool}: ${_esc(d.blocked)}`);
             return 'refused';
         }
         if (boxSlot && !d.free && s.model && s.model.mode !== 'return') {
@@ -832,12 +833,13 @@
             })
             .catch((e) => {
                 if (s.settled || gen !== s.loadGen) return;
-                const why = (e && e.message) || 'network error';
+                const why = window.fccAnswerLost(e);
+                console.error(e);
                 const _e = window.escHtml || String;      // the review of Group 67 (B3): outside text
                 if (window.logClientEvent) window.logClientEvent(`⚠️ Slot picker for ${_e(s.location)} didn't load: ${_e(why)}`, 'WARNING');
                 s.model = { read_ok: false };
                 s.view = 'message';
-                _renderMessage(s, `⚠️ The slot picker couldn't load (${why}). Retry, or cancel.`, true);
+                _renderMessage(s, `⚠️ ${why}, so the slot picker couldn't load. Retry, or cancel.`, true);
                 _applyPendingScan(s, false);
             });
     };
@@ -1011,10 +1013,14 @@
         // Delegated on the root, so a re-render (setContent) keeps them.
         const onClick = (e) => {
             if (s.settled) return;
+            // A press here closes the picker, or draws something else under the pointer, which
+            // took the second press of a double click: one on Back or Retry picked a slot.
+            const shield = () => { if (e.detail && window.fccShieldNextPress) window.fccShieldNextPress(); };
             const act = e.target.closest && e.target.closest('[data-sp-act]');
             if (act) {
                 e.preventDefault();
                 const a = act.getAttribute('data-sp-act');
+                if (a !== 'help') shield();
                 if (a === 'cancel') _finish(s, null);
                 else if (a === 'retry') _load(s);
                 else if (a === 'feeds') _editFeeds(s);
@@ -1028,11 +1034,14 @@
                 // Armed (62.3), but never against a click the keyboard made (a Space,
                 // `detail` 0): it is no double click's second press (the review of Group 62).
                 if (key !== 'back' && e.detail !== 0 && s.choiceArmedAt && Date.now() < s.choiceArmedAt) return;
+                shield();
                 _choose(s, key);
                 return;
             }
             const tile = e.target.closest && e.target.closest('.fcc-sp-tile');
-            if (tile) _pick(s, s.tiles[parseInt(tile.dataset.spIdx, 10)], 'click');
+            if (!tile) return;
+            shield();
+            _pick(s, s.tiles[parseInt(tile.dataset.spIdx, 10)], 'click');
         };
         const onFocus = (e) => {
             const tile = e.target.closest && e.target.closest('.fcc-sp-tile');
@@ -1068,6 +1077,15 @@
         s.disposers.push(() => document.removeEventListener('inventory:sync-pulse', onPulse));
     };
 
+    // The other windows on the page. One that only shows things carries `fccGiveWay`, which
+    // closes it (🧺 Loose spools, ⚠️ Low stock, the Matched Prusament window): it gives way to
+    // the picker, as it does to any window a scan opens. Refused instead, a box's label
+    // scanned with one open did nothing, and the toast that said why lay under it (Group 73).
+    const _otherWindows = () => {
+        const mine = _session && _session.handle ? _session.handle.element : null;
+        return Array.from(document.querySelectorAll('[data-overlay-mount="1"]')).filter((el) => el !== mine);
+    };
+
     // D2: why the picker must not open now, or ''. It never stacks over another
     // dialog (one Escape cancelled the dialog underneath, a second the picker),
     // never runs over an audit or a gating dialog, and never starts while FCC is
@@ -1077,9 +1095,7 @@
         if (st.auditActive) return 'The slot picker waits until the audit is finished or cancelled';
         if (st.activeModal) return 'Answer the dialog on screen first, then try again';
         if (st.processing) return 'FCC is still handling the last scan: try again in a moment';
-        const mine = _session && _session.handle ? _session.handle.element : null;
-        const other = Array.from(document.querySelectorAll('[data-overlay-mount="1"]')).find((el) => el !== mine);
-        if (other) return 'Finish or close the dialog on screen first: the slot picker won\'t open over it';
+        if (_otherWindows().some((el) => typeof el.fccGiveWay !== 'function')) return 'Finish or close the dialog on screen first: the slot picker won\'t open over it';
         return '';
     };
 
@@ -1092,15 +1108,16 @@
         // Location scans belong to a bulk-move session while one is armed.
         if (_st().bulkMoveActive) {
             if (typeof showToast === 'function') showToast('The slot picker waits until the bulk move is finished or cancelled', 'info', 4000);
-            if (window.logClientEvent) window.logClientEvent(`ℹ️ Slot picker for ${loc} not opened: a bulk move is armed`, 'INFO');
+            if (window.logClientEvent) window.logClientEvent(`ℹ️ Slot picker for ${_esc(loc)} not opened: a bulk move is armed`, 'INFO');
             return Promise.resolve(null);
         }
         const blocked = _openBlockedBy();
         if (blocked) {
             if (typeof showToast === 'function') showToast(blocked, 'warning', 7000);
-            if (window.logClientEvent) window.logClientEvent(`⚠️ Slot picker for ${loc} not opened: ${blocked}`, 'WARNING');
+            if (window.logClientEvent) window.logClientEvent(`⚠️ Slot picker for ${_esc(loc)} not opened: ${_esc(blocked)}`, 'WARNING');
             return Promise.resolve(null);
         }
+        _otherWindows().forEach((el) => { if (typeof el.fccGiveWay === 'function') el.fccGiveWay(); });
         if (_session) _finish(_session, null);   // one picker at a time
         return new Promise((resolve) => {
             const s = { id: ++_seq, opts: o, location: loc, resolve, settled: false, model: null,
@@ -1136,7 +1153,7 @@
             // D3: said, not silent.
             if (typeof showToast === 'function') showToast('Slot picker cancelled — nothing moved', 'info', 4000);
             if (window.logClientEvent) window.logClientEvent(
-                `ℹ️ Slot picker for ${s.location} cancelled by a CMD:CANCEL scan — nothing moved`, 'INFO');
+                `ℹ️ Slot picker for ${_esc(s.location)} cancelled by a CMD:CANCEL scan — nothing moved`, 'INFO');
             _finish(s, null);
             return true;
         }
@@ -1147,14 +1164,14 @@
             // whole picker (Group 40.2 review); only the picker's own CMD:CANCEL does.
             _flash(s, 'That cancel QR belongs to a step that has closed: ignored');
             if (window.logClientEvent) window.logClientEvent(
-                `ℹ️ Stale cancel QR "${String(text).trim()}" ignored by the slot picker for ${s.location}`, 'INFO');
+                `ℹ️ Stale cancel QR "${_esc(String(text).trim())}" ignored by the slot picker for ${_esc(s.location)}`, 'INFO');
             return true;
         }
         if (s.view === 'choice') {
             // Its own choices have session QRs (routeConfirmScan answers them
             // first); any other label waits.
             _refuse(s, `Choose what happens to slot ${s.choice && s.choice.tile ? s.choice.tile.slot : ''}'s spool first, or Back. (Ignored: ${text})`,
-                `Scan "${text}" ignored: the slot picker is asking what happens to a slot's spool`);
+                `Scan "${_esc(text)}" ignored: the slot picker is asking what happens to a slot's spool`);
             return 'refused';
         }
         if (s.view === 'loading' && !s.model && _looksLikeAChoice(up, s)) {

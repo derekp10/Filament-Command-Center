@@ -32,31 +32,52 @@ import spoolman_api  # type: ignore
 import logic  # type: ignore
 import prusalink_api  # type: ignore
 import placement  # type: ignore
+import print_monitor  # type: ignore  # Group 72: the running print a move's change is about
 
 from app_core import app
 
 # ---------------------------------------------------------------------------
 # Phase 2 — Dryer Box ↔ Toolhead bindings
+# (<path:loc_id>: an id may hold a "/", "BIN 1/2")
 # ---------------------------------------------------------------------------
 
-@app.route('/api/dryer_box/<loc_id>/bindings', methods=['GET'])
+def _locations_unread(why, cant, save=False, action=None):
+    """A locations file FCC couldn't read (`why`, for hub.log), answered as such (Group 67.6): never
+    as a place that isn't there, nor as printers with no toolheads, which the page showed, and
+    saved, as a box whose slots feed nothing. `cant`: what FCC can't do without it; a save or a move
+    that wasn't made (`save`) is an Activity Log line too. `action`: a Quick-Swap route's own, which
+    puts its words in `error`."""
+    state.logger.warning(f"locations.json couldn't be read ({why}), so {cant}.")
+    if save:
+        state.add_log_entry(f"❌ Couldn't read the locations file, so {state.esc(cant)}.", "ERROR", "ff0000")
+    said = f"Couldn't read the locations file, so {cant}. Try again in a moment."
+    return jsonify({"action": action, "error": said} if action else {"error": "locations_unread", "msg": said}), 502
+
+
+@app.route('/api/dryer_box/<path:loc_id>/bindings', methods=['GET'])
 def api_dryer_box_bindings_get(loc_id):
-    bindings = locations_db.get_dryer_box_bindings(loc_id)
-    if bindings is None:
-        return jsonify({"error": "not_a_dryer_box", "location": loc_id}), 404
-    order = locations_db.get_dryer_box_slot_order(loc_id) or 'ltr'
-    return jsonify({"location": loc_id, "slot_targets": bindings, "slot_order": order})
+    rows, why = locations_db.load_locations_checked()
+    if why:
+        return _locations_unread(why, f"FCC can't show {loc_id}'s feeds")
+    box = locations_db.dryer_box_feeds(rows, loc_id)
+    if box is None:
+        return jsonify({"error": "not_a_dryer_box", "location": loc_id,
+                        "msg": f"{loc_id} isn't a dryer box in FCC any more, so it has no feeds."}), 404
+    return jsonify({"location": loc_id, **box})
 
 
-@app.route('/api/dryer_box/<loc_id>/slot_order', methods=['GET'])
+@app.route('/api/dryer_box/<path:loc_id>/slot_order', methods=['GET'])
 def api_dryer_box_slot_order_get(loc_id):
-    order = locations_db.get_dryer_box_slot_order(loc_id)
-    if order is None:
+    rows, why = locations_db.load_locations_checked()
+    if why:
+        return _locations_unread(why, f"FCC can't show {loc_id}'s slot order")
+    box = locations_db.dryer_box_feeds(rows, loc_id)
+    if box is None:
         return jsonify({"error": "not_a_dryer_box", "location": loc_id}), 404
-    return jsonify({"location": loc_id, "order": order})
+    return jsonify({"location": loc_id, "order": box["slot_order"]})
 
 
-@app.route('/api/dryer_box/<loc_id>/slot_order', methods=['PUT'])
+@app.route('/api/dryer_box/<path:loc_id>/slot_order', methods=['PUT'])
 def api_dryer_box_slot_order_put(loc_id):
     """Persist a dryer box's slot-grid render direction. Body: {"order": "ltr"|"rtl"}.
     Pure UI preference — doesn't touch bindings or any Spoolman data.
@@ -75,9 +96,9 @@ def api_dryer_box_slot_order_put(loc_id):
             "WARNING", "ffaa00",
         )
         return jsonify({"error": "invalid_request", "location": loc_id, "msg": msg}), 400
-    # Read back the stored (normalized) value so the response + log entry
-    # reflect exactly what's on disk, not the caller's input casing.
-    normalized = locations_db.get_dryer_box_slot_order(loc_id) or 'ltr'
+    # As it was saved, whatever the caller's casing; not read back, since a file FCC can't read
+    # by now answered "ltr" for a box just turned.
+    normalized = str(order).strip().lower()
     state.add_log_entry(
         f"🔁 Slot order for <b>{where}</b> set to {normalized.upper()}",
         "INFO", "00d4ff",
@@ -85,22 +106,25 @@ def api_dryer_box_slot_order_put(loc_id):
     return jsonify({"location": loc_id, "order": normalized})
 
 
-@app.route('/api/dryer_box/<loc_id>/bindings', methods=['PUT'])
+@app.route('/api/dryer_box/<path:loc_id>/bindings', methods=['PUT'])
 def api_dryer_box_bindings_put(loc_id):
     data = request.get_json(silent=True) or {}
     slot_targets = data.get('slot_targets')
     if slot_targets is None:
         state.add_log_entry(
-            f"❌ Feeds save rejected on <b>{loc_id}</b>: missing slot_targets",
+            f"❌ Feeds save rejected on <b>{state.esc(loc_id)}</b>: missing slot_targets",
             "ERROR", "ff0000"
         )
         return jsonify({"error": "missing_slot_targets"}), 400
-    printer_map = locations_db.get_active_printer_map()  # L271 P4 step 2: Printer-row toolheads[] (dual-read)
+    rows, why = locations_db.load_locations_checked()
+    if why:
+        return _locations_unread(why, f"{loc_id}'s feeds weren't saved", save=True)
+    printer_map = locations_db.get_active_printer_map(rows)
     ok, errors, warnings = locations_db.set_dryer_box_bindings(loc_id, slot_targets, printer_map)
     if not ok:
         reasons = "; ".join(f"slot {e[0]} → {e[1]}: {e[2]}" for e in errors) or "validation failed"
         state.add_log_entry(
-            f"❌ Feeds save rejected on <b>{loc_id}</b>: {reasons}",
+            f"❌ Feeds save rejected on <b>{state.esc(loc_id)}</b>: {state.esc(reasons)}",
             "ERROR", "ff0000"
         )
         return jsonify({
@@ -111,18 +135,18 @@ def api_dryer_box_bindings_put(loc_id):
             ],
         }), 400
     state.add_log_entry(
-        f"🔗 Bindings updated for <b>{loc_id}</b>"
+        f"🔗 Bindings updated for <b>{state.esc(loc_id)}</b>"
         + (f" ⚠️ {len(warnings)} warning(s)" if warnings else ""),
         "INFO", "00d4ff"
     )
     for w_slot, w_target, w_reason in warnings:
         state.add_log_entry(
-            f"⚠️ Binding warning on <b>{loc_id}</b> slot {w_slot} → {w_target}: {w_reason}",
+            f"⚠️ Binding warning on <b>{state.esc(loc_id)}</b> slot {state.esc(w_slot)} → {state.esc(w_target)}: {state.esc(w_reason)}",
             "WARNING", "ffaa00"
         )
     return jsonify({
         "location": loc_id,
-        "slot_targets": locations_db.get_dryer_box_bindings(loc_id) or {},
+        "slot_targets": locations_db.fed_slots(slot_targets),
         "warnings": [
             {"slot": w[0], "target": w[1], "reason": w[2]} for w in warnings
         ],
@@ -180,10 +204,12 @@ def api_printer_map():
 
     L271 Phase 4 (step 3): now sourced from the first-class Printer rows'
     toolheads[] (via get_active_printer_map) instead of config.json — the same
-    {entries, printers} shape, so the 4 JS modules that fetch /api/printer_map
-    are unchanged (compat shim). Dual-read: falls back to config until folded.
+    {entries, printers} shape, so the JS modules that fetch /api/printer_map
+    are unchanged (compat shim).
     """
-    loc_rows = locations_db.load_locations_list()
+    loc_rows, why = locations_db.load_locations_checked()
+    if why:
+        return _locations_unread(why, "FCC can't list the toolheads")
     printer_map = locations_db.get_active_printer_map(loc_rows)
     grouped = {}
     for loc_id, info in printer_map.items():
@@ -456,6 +482,20 @@ def api_put_printer_map():
         state.add_log_entry(f"⚙️ Printer-map save blocked — {reason}", "ERROR", "ff4444")
         return jsonify({"ok": False, "error": reason,
                         "blocked": [{"location_id": "*", "reasons": [reason]}]}), 409
+    # Group 71.2: a new toolhead makes a location, so its ID is held to a location's rule, but
+    # for a place that is there already, and for what its printer's own ID holds, which can't
+    # be changed while it has toolheads (Group 71's review).
+    _places = {str(_r.get('LocationID', '')).strip().upper(): _r
+               for _r in locations_db.load_locations_list() if isinstance(_r, dict)}
+    for _k in canonical:
+        if _k in old_map or _k in _places:
+            continue
+        _pfx = _pm_prefix(_k)
+        _own = locations_db.find_printer_row(list(_places.values()), _pfx) is not None
+        _why = locations_db.id_refusal(_k[len(_pfx):] if _own else _k)
+        if _why:
+            state.add_log_entry(f"⚙️ Printer-map save failed: {state.esc(_why)}", "ERROR", "ff4444")
+            return jsonify({"ok": False, "error": _why}), 400
     blocked = _printer_map_blocked_removals(old_map, canonical)
     if blocked:
         msg = "Can't remove/rename toolhead(s) still in use: " + "; ".join(
@@ -542,10 +582,12 @@ def api_all_dryer_box_slots():
     current binding (may be null). Powers the "bind a slot to this toolhead"
     quick-picker. Cheap — single locations.json read, no Spoolman calls.
     """
-    loc_list = locations_db.load_locations_list()
+    rows, why = locations_db.load_locations_checked()
+    if why:
+        return _locations_unread(why, "FCC can't list the dryer boxes' slots")
     out = []
-    for row in loc_list:
-        if not isinstance(row, dict) or row.get('Type') != locations_db.DRYER_BOX_TYPE:
+    for row in rows:
+        if row.get('Type') != locations_db.DRYER_BOX_TYPE:
             continue
         box_id = str(row.get('LocationID', '')).strip()
         try:
@@ -592,20 +634,31 @@ def api_placement_options():
     return jsonify(model), status
 
 
-@app.route('/api/dryer_box/<loc_id>/bindings/<slot>', methods=['PUT'])
+@app.route('/api/dryer_box/<path:loc_id>/bindings/<slot>', methods=['PUT'])
 def api_single_slot_binding_put(loc_id, slot):
     """Patch a single slot's binding without needing to send the whole
     slot_targets map. Used by the quick-bind picker on the toolhead view.
     """
     data = request.get_json(silent=True) or {}
+    # The box's whole map is read, changed and written back, so nothing may be saved in between:
+    # of two slots linked or unlinked together, the second put the first one's feed back.
+    with locations_db.locations_write_lock():
+        return _put_single_slot_binding(loc_id, slot, data)
+
+
+def _put_single_slot_binding(loc_id, slot, data):
+    """Body of `api_single_slot_binding_put`. Caller MUST hold locations_write_lock()."""
     target = data.get('target')
 
     # Load current bindings, update just this slot, persist through the
     # full validator so the same rules apply.
-    current = locations_db.get_dryer_box_bindings(loc_id)
+    rows, why = locations_db.load_locations_checked()
+    if why:
+        return _locations_unread(why, f"{loc_id}'s feeds weren't saved", save=True)
+    current = (locations_db.dryer_box_feeds(rows, loc_id) or {}).get("slot_targets")
     if current is None:
         state.add_log_entry(
-            f"❌ Binding rejected: <b>{loc_id}</b> is not a dryer box",
+            f"❌ Binding rejected: <b>{state.esc(loc_id)}</b> is not a dryer box",
             "ERROR", "ff0000"
         )
         return jsonify({"error": "not_a_dryer_box", "location": loc_id}), 404
@@ -618,7 +671,7 @@ def api_single_slot_binding_put(loc_id, slot):
         if bound_now and bound_now != expected:
             msg = (f"{loc_id} is attached to {bound_now} now, not {expected}, so nothing was changed. "
                    f"Reopen {expected} to see where it is.")
-            state.add_log_entry(f"⚠️ Unbind refused: {msg}", "WARNING", "ffaa00")
+            state.add_log_entry(f"⚠️ Unbind refused: {state.esc(msg)}", "WARNING", "ffaa00")
             return jsonify({"error": "binding_moved", "msg": msg, "location": loc_id,
                             "slot": slot, "bound_to": bound_now}), 409
     next_targets = dict(current)
@@ -627,12 +680,12 @@ def api_single_slot_binding_put(loc_id, slot):
     else:
         next_targets[str(slot)] = str(target)
 
-    printer_map = locations_db.get_active_printer_map()  # L271 P4 step 2: Printer-row toolheads[] (dual-read)
+    printer_map = locations_db.get_active_printer_map(rows)
     ok, errors, warnings = locations_db.set_dryer_box_bindings(loc_id, next_targets, printer_map)
     if not ok:
         reasons = "; ".join(f"slot {e[0]} → {e[1]}: {e[2]}" for e in errors) or "validation failed"
         state.add_log_entry(
-            f"❌ Binding rejected on <b>{loc_id}</b>: {reasons}",
+            f"❌ Binding rejected on <b>{state.esc(loc_id)}</b>: {state.esc(reasons)}",
             "ERROR", "ff0000"
         )
         return jsonify({
@@ -642,19 +695,19 @@ def api_single_slot_binding_put(loc_id, slot):
         }), 400
     suffix = f" → {target}" if target else " → (none)"
     state.add_log_entry(
-        f"🔗 {loc_id} slot {slot}{suffix}"
+        f"🔗 {state.esc(loc_id)} slot {state.esc(slot)}{state.esc(suffix)}"
         + (f" ⚠️ {len(warnings)} warning(s)" if warnings else ""),
         "INFO", "00d4ff"
     )
     for w_slot, w_target, w_reason in warnings:
         state.add_log_entry(
-            f"⚠️ Binding warning on <b>{loc_id}</b> slot {w_slot} → {w_target}: {w_reason}",
+            f"⚠️ Binding warning on <b>{state.esc(loc_id)}</b> slot {state.esc(w_slot)} → {state.esc(w_target)}: {state.esc(w_reason)}",
             "WARNING", "ffaa00"
         )
     return jsonify({
         "location": loc_id,
         "slot": slot,
-        "slot_targets": locations_db.get_dryer_box_bindings(loc_id) or {},
+        "slot_targets": locations_db.fed_slots(next_targets),
         "warnings": [{"slot": w[0], "target": w[1], "reason": w[2]} for w in warnings],
     })
 
@@ -1058,7 +1111,9 @@ def api_quickswap_return():
     # Read locations.json once and hand it to every consumer: the printer_map
     # build (which would otherwise reload the file itself), the Printer-row
     # lookup below, and the destination search in step 2.
-    loc_list = locations_db.load_locations_list()
+    loc_list, why = locations_db.load_locations_checked()
+    if why:
+        return _locations_unread(why, "nothing was moved", save=True, action="return_failed")
     printer_map = locations_db.get_active_printer_map(loc_list)  # L271 P4 step 2: Printer-row toolheads[]
 
     # Build the list of toolhead IDs we should check:
@@ -1448,8 +1503,11 @@ def api_quickswap():
 
     # Verify the binding actually exists. Guards against stale UI state
     # racing against a concurrent binding edit elsewhere.
-    bindings = locations_db.get_dryer_box_bindings(box)
-    if bindings is None:
+    rows, why = locations_db.load_locations_checked()
+    if why:
+        return _locations_unread(why, "nothing was moved", save=True, action="quickswap_failed")
+    feeds = locations_db.dryer_box_feeds(rows, box)
+    if feeds is None:
         state.add_log_entry(
             f"❌ Quick-swap rejected: <b>{box}</b> is not a dryer box",
             "ERROR", "ff0000"
@@ -1459,7 +1517,7 @@ def api_quickswap():
             "box": box,
             "error": "not a dryer box",
         }), 404
-    bound_target = bindings.get(slot)
+    bound_target = feeds["slot_targets"].get(slot)
     if not bound_target or str(bound_target).upper() != toolhead:
         state.add_log_entry(
             f"⚠️ Quick-swap: stale binding — <b>{box}:SLOT:{slot}</b> is "
@@ -1564,19 +1622,46 @@ def api_quickswap():
     }), 200
 
 
+@app.route('/api/print_change', methods=['POST'])
+def api_print_change():
+    """Group 72: the answer to the question FCC asks right after a move changed a spool in
+    the middle of a print (window.askPrintChange). Body {printer, job_id, key, toolhead,
+    answer}: the change as the move's `print_changes` named it, and "came_off",
+    "out_of_date" or "not_sure". Answers {success, recorded, msg, short, spools} (`short`
+    the toast's words, `msg` the Activity Log line's), or 409 {success: false, why, msg}
+    when nothing was recorded: the print ended, the change has another answer, or its head
+    changed again. Writes only FCC's own record of the running print
+    (print_monitor.answer_head_change), never Spoolman."""
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
+    printer, job_id, key, answer = (data.get(k) for k in ('printer', 'job_id', 'key', 'answer'))
+    if not printer or job_id in (None, '') or not key or answer not in print_monitor._CHANGE_ANSWERS:
+        return jsonify({"success": False, "why": "bad_request",
+                        "msg": "That answer didn't say which change it is about, so nothing was recorded."}), 400
+    out = print_monitor.answer_head_change(str(printer), job_id, key, answer, toolhead=data.get('toolhead'))
+    if not out['ok']:
+        state.add_log_entry(f"⚠️ {state.esc(out['msg'])}", "WARNING")
+        return jsonify({"success": False, "why": out['why'], "msg": out['msg']}), 409
+    return jsonify({"success": True, "recorded": out['recorded'], "msg": out['msg'], "short": out['short'],
+                    "spools": out['spools']})
+
+
 @app.route('/api/machine/<path:printer_name>/toolhead_slots', methods=['GET'])
 def api_machine_toolhead_slots(printer_name):
     """Reverse lookup: for a printer, return every (box, slot) pair that
     feeds each of its toolheads. `printer_name` may contain emoji and
     spaces — the <path:> converter keeps them intact across the URL."""
-    printer_map = locations_db.get_active_printer_map()  # L271 P4 step 2: Printer-row toolheads[] (dual-read)
-    result = locations_db.get_bindings_for_machine(printer_name, printer_map)
+    rows, why = locations_db.load_locations_checked()
+    if why:
+        return _locations_unread(why, "FCC can't tell which slots feed its toolheads")
+    result = locations_db.get_bindings_for_machine(printer_name, locations_db.get_active_printer_map(rows), rows)
     # 404 when the printer_name matches zero printer_map entries.
     if not result['toolheads']:
         return jsonify({
             "printer_name": printer_name,
             "toolheads": {},
             "error": "printer_not_found",
+            "msg": f"No printer in FCC is named {printer_name} any more.",
         }), 404
     return jsonify(result)
 

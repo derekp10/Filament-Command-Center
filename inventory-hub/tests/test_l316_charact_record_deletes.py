@@ -288,7 +288,7 @@ def test_delete_filament_child_failure_aborts_filament_delete(monkeypatch):
     body = r.get_json()
     assert body == {
         "success": False,
-        "error": "Some child spools could not be deleted; filament left in place.",
+        "error": "Couldn't delete spool #2, so the filament stays. Deleted already: #1.",
         "deleted_spool_ids": [1],
         "spool_errors": [{"spool_id": 2, "error": "HTTP 409: in use"}],
     }

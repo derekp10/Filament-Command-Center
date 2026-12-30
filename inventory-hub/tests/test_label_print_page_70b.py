@@ -614,7 +614,7 @@ def test_cancel_on_a_held_job_asks_fcc_and_says_its_helper_cancels_it(board):
     _show_jobs(page, [held])
     page.evaluate("""(job) => { const asked = Object.assign({}, job, { cancel_asked: 1000,
         words: "You cancelled it: its helper cancels it in Windows' print queue." });
-        window.__ans.act.body.job = asked; window.__ans.jobs.body.jobs = [asked]; }""", held)
+        window.__ans.act.body.job = asked; window.__ans.act.jobs = [asked]; }""", held)
     page.locator(JOBS + ' [data-lj-act="cancel"]').click()
     page.wait_for_function("() => window.__toasts.length > 0")
     assert reqs(page, "POST", "/api/label_jobs/j1/cancel")
@@ -630,7 +630,7 @@ def test_it_printed_asks_fcc_and_the_list_says_so(board):
     # FCC's answer, and its list from then on, say it printed.
     page.evaluate("""() => { const done = Object.assign({}, window.__ans.jobs.body.jobs[0],
         { state: 'printed', done_at: 1000, words: 'You said it printed.' });
-        window.__ans.act.body.job = done; window.__ans.jobs.body.jobs = [done]; }""")
+        window.__ans.act.body.job = done; window.__ans.act.jobs = [done]; }""")
     page.locator(JOBS + ' [data-lj-act="printed"]').click()
     page.wait_for_function("() => document.querySelector('#queue-label-jobs [data-lj-id=\"j2\"]').dataset.ljState === 'printed'")
     assert reqs(page, "POST", "/api/label_jobs/j2/printed")
@@ -708,9 +708,9 @@ def test_copy_on_a_plain_http_fcc_puts_the_token_in_the_clipboard_inside_setting
     _settings(page)
     _by_hand(page, "p1")
     page.locator(LPS + ' [data-lps-id="p1"] [data-lps-act="copy"]').click()
-    page.wait_for_function("() => document.querySelector('#config-label-printers [data-lps-notice]').innerText")
+    said = page.locator(LPS + ' [data-lps-id="p1"] [data-lps-says="copy"]')      # under it since Group 71.8
     assert page.evaluate("window.__copied") == ["tok-aaaa"]
-    assert page.locator(LPS + " [data-lps-notice]").inner_text().startswith("Token copied")
+    assert said.inner_text().startswith("Copied. Paste it into the helper's settings file")
     no_errors(page)
 
 
@@ -724,8 +724,7 @@ def test_a_copy_the_browser_doesnt_make_shows_the_token_selected(settings):
     _settings(page)
     _by_hand(page, "p1")
     page.locator(LPS + ' [data-lps-id="p1"] [data-lps-act="copy"]').click()
-    page.wait_for_function("() => document.querySelector('#config-label-printers [data-lps-notice]').innerText")
-    assert "press Ctrl+C" in page.locator(LPS + " [data-lps-notice]").inner_text()
+    assert "Press Ctrl+C" in page.locator(LPS + ' [data-lps-id="p1"] [data-lps-says="copy"]').inner_text()
     box = page.locator(LPS + ' [data-lps-id="p1"] [data-lps-token-box]')
     assert box.input_value() == "tok-aaaa"
     assert page.evaluate("document.activeElement.dataset.lpsTokenBox !== undefined")

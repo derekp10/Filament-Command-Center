@@ -15,7 +15,8 @@ import json
 
 from test_core1_return_ejectall_js import pytestmark, run_js  # noqa: F401  (pytestmark: skip without node)
 
-MODULES = ["inv_core.js", "inv_backlog.js"]
+# ui_builder.js: a row's Mark Printed names its type through SpoolCardBuilder.jsArg (71.2).
+MODULES = ["inv_core.js", "ui_builder.js", "inv_backlog.js"]
 
 ITEM = {"type": "spool", "id": 57, "registered": "2026-01-02T03:04:05Z",
         "filament": {"material": "PLA", "vendor": {"name": "Robin's <Egg> & Co"},

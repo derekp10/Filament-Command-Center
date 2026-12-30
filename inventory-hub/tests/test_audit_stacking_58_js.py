@@ -663,13 +663,11 @@ TOAST_ON_TOP = r"""(list) => {
     const c = document.getElementById('toast-container');
     const t = c && c.querySelector('.toast-msg');
     if (!t) return null;
-    // Toasts take no pointer, so elementFromPoint can't see them: hit-testable for this look.
-    c.style.pointerEvents = 'auto';
-    t.style.pointerEvents = 'auto';
+    // A toast takes no pointer while it pops in (Group 71.6b), so elementFromPoint can't see
+    // it until it has.
+    t.getAnimations().forEach((a) => a.finish());
     const r = t.getBoundingClientRect();
     const hit = document.elementFromPoint(r.left + r.width / 2, r.top + 8);
-    c.style.pointerEvents = '';
-    t.style.pointerEvents = '';
     const l = document.querySelector(list).getBoundingClientRect();
     return { onTop: t.contains(hit),
              overlaps: r.left < l.right && r.right > l.left && r.top < l.bottom && r.bottom > l.top };
@@ -825,10 +823,11 @@ def test_the_pickers_print_is_said_on_the_panels_notice_line(live, env):
     begin(live, env)
     print_from_the_picker(live, 57)
     assert live.evaluate("window.__queued") == [57]
-    assert live.is_visible(NOTICE) and live.text_content(NOTICE) == "Added Spool #57 to Print Queue"
+    assert live.is_visible(NOTICE) and live.text_content(NOTICE) == "The label of #57 Some Brand PLA (Red) is in the print queue"
     assert _on_top(live, NOTICE)
+    live.wait_for_timeout(720)      # Group 73: a press there within 0.7 s is a double click's second
     print_from_the_picker(live, 57)
-    assert live.text_content(NOTICE) == "Label already in queue"
+    assert live.text_content(NOTICE) == "The label of #57 Some Brand PLA (Red) is in the print queue already"
 
 
 def test_the_next_good_scan_clears_the_pickers_words(live, env):
@@ -837,7 +836,7 @@ def test_the_next_good_scan_clears_the_pickers_words(live, env):
     live.evaluate(QUEUE)
     begin(live, env)
     print_from_the_picker(live, 57)
-    assert live.text_content(NOTICE) == "Added Spool #57 to Print Queue"
+    assert live.text_content(NOTICE) == "The label of #57 Some Brand PLA (Red) is in the print queue"
     scanned(live, "ID:99")
     live.wait_for_function("(s) => !document.querySelector(s).textContent", arg=NOTICE)
     assert not live.is_visible(NOTICE)

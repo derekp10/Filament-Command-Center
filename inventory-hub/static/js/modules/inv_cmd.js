@@ -307,7 +307,7 @@ window.auditPressRefused = (cmd) => {
 window.bulkMovePressWaits = (what) => {
     if (!state.bulkMoveActive) return false;
     showToast(`${what} waits until the bulk move is finished or cancelled`, 'info', 4000);
-    if (window.logClientEvent) window.logClientEvent(`ℹ️ ${what} ignored: a bulk move is armed — finish or cancel it first`, 'INFO');
+    if (window.logClientEvent) window.logClientEvent(`ℹ️ ${what} ignored: a bulk move is armed — finish or cancel it first`, 'INFO');   // log-text-ok: a button's own name
     return true;
 };
 
@@ -390,11 +390,13 @@ const updateDeckVisuals = () => {
     if (state.dropMode) {
         if (dropBtn) dropBtn.classList.add('drop-mode-active');
         if (bufCol) bufCol.classList.add('drop-mode-active');
-        showToast("DROP MODE: Scan to delete", "warning");
+        // 4 s, not a warning's 7 (Group 71.6): it says the mode is on, nothing went wrong, and
+        // the next scan comes at once; the lit DROP tile goes on saying it.
+        showToast("DROP MODE: Scan to delete", "warning", 4000);
     } else if (state.ejectMode) {
         if (ejectBtn) ejectBtn.classList.add('eject-mode-active');
         if (bufCol) bufCol.classList.add('eject-mode-active');
-        showToast("EJECT MODE: Scan to remove spool", "warning");
+        showToast("EJECT MODE: Scan to remove spool", "warning", 4000);   // as DROP MODE's
     }
 };
 
@@ -910,8 +912,7 @@ window.commitBulkMove = () => {
     // Skip reasons are produced by logic.plan_bulk_move; the icons are cosmetic
     // and an unknown reason still renders with the neutral fallback.
     const _REASON_ICON = {
-        'deployed to a live toolhead': '👻',
-        'loaded in a toolhead slot': '🖨️',
+        'loaded on a toolhead': '🖨️',
         'in the scan buffer': '📥',
         'archived': '🗄️',
     };
@@ -1014,10 +1015,10 @@ window.commitBulkMove = () => {
         const src = d.source_id ? `<b style="color:#0ff;">${_esc(d.source_id)}</b>` : '<span style="color:#888;">—</span>';
         const dst = d.dest_id ? `<b style="color:#0ff;">${_esc(d.dest_id)}</b>` : '<span style="color:#888;">—</span>';
         const prompt = stage === 'awaiting_source'
-            ? 'Scan the <b>SOURCE</b> location label.'
+            ? 'Scan the label of the place the spools <b>come from</b>.'
             : (stage === 'awaiting_dest'
-                ? 'Scan the <b>DESTINATION</b> location label.'
-                : 'Review below, then <b>Commit</b> (or scan CMD:DONE).');
+                ? 'Scan the label of the place they <b>go to</b>.'
+                : 'Review below, then press <b>🔀 Commit Move</b>, or scan the QR under it.');
 
         let previewHtml = `<div class="small" style="color:rgba(255,255,255,0.7);">${prompt}</div>`;
         if (p) {
@@ -1099,12 +1100,12 @@ window.commitBulkMove = () => {
                     <button id="fcc-bulkmove-commit" class="btn btn-success fw-bold w-100 mb-2"
                             ${canCommit ? '' : 'disabled'}>${commitLabel}</button>
                     <div id="fcc-bulkmove-qr-done" style="display:inline-block; background:#fff; padding:4px; border-radius:4px;"></div>
-                    <div class="small mt-1" style="color:rgba(255,255,255,0.75);">Moves everything listed above</div>
+                    <div class="small mt-1" style="color:rgba(255,255,255,0.75);">Moves the spools under Will move</div>
                 </div>
                 <div style="flex:1; text-align:center;">
                     <button id="fcc-bulkmove-cancel" class="btn btn-outline-danger fw-bold w-100 mb-2">❌ Cancel</button>
                     <div id="fcc-bulkmove-qr-cancel" style="display:inline-block; background:#fff; padding:4px; border-radius:4px;"></div>
-                    <div class="small mt-1" style="color:rgba(255,255,255,0.75);">Bail without moving anything</div>
+                    <div class="small mt-1" style="color:rgba(255,255,255,0.75);">Ends it: nothing moves</div>
                 </div>
             </div>`;
 
@@ -1188,8 +1189,9 @@ window.commitBulkMove = () => {
                         width:min(51.25rem,94vw); max-height:80vh; display:flex; flex-direction:column;">
                 <div class="d-flex justify-content-between align-items-center mb-2">
                     <div style="font-weight:bold; font-size:1.15em; color:#7fe8ff;">🔀 Bulk Move</div>
+                    ${window.fccHeaderHelpHtml ? window.fccHeaderHelpHtml('fcc-bulkmove-panel-overlay').replace('fcc-help-head', 'fcc-help-head me-2') : ''}
                     <button id="fcc-bulkmove-close" class="btn btn-sm btn-outline-light"
-                            title="Hide the panel — the bulk move stays armed. The BULK MOVE deck button brings it back. To bail out instead, use ❌ Cancel here or scan CMD:CANCEL.">Hide</button>
+                            title="Hide the panel: the bulk move stays armed, and the 🔀 pill brings it back. To stop it instead, press ❌ Cancel, or scan the QR under it.">Hide</button>
                 </div>
                 <div id="fcc-bulkmove-body" style="overflow-y:auto; flex:1 1 auto;">
                     <div class="small" style="color:rgba(255,255,255,0.7);">Loading…</div>
@@ -1584,11 +1586,13 @@ window.commitBulkMove = () => {
     // has had a spool in the box: Derek, "until the next find"), so a press of Needs a
     // label, or a scan of its QR, is answered by the server's "Nothing has been found yet"
     // / "No spool is selected". Its own id: #fcc-audit-last-found means a spool is in it.
+    // Before the audit has a place, each of those is refused: the place's label comes first.
     const _renderNoStrip = (data) => {
         const anyFound = (data.expected || []).some(r => r.found) || (data.rogue || []).length || (data.trail || []).length
             || (_selectedIn != null && _selectedIn === (data.audit_id != null ? data.audit_id : state.auditId));
         const words = anyFound ? 'Nothing is selected. The next spool you find shows here.'
-            : "Nothing found yet. Scan a spool's label, press its tile, or use 🔎 Find a spool.";
+            : (data.location_id ? "Nothing found yet. Scan a spool's label, press its tile, or use 🔎 Find a spool."
+                : "Nothing found yet. Scan the place's label first.");
         return `
             <div id="fcc-audit-last-none" class="fcc-audit-strip fcc-audit-strip-none">
                 <div class="fcc-audit-strip-title">Last found</div>
@@ -1785,8 +1789,9 @@ window.commitBulkMove = () => {
         if (_press && now - _press.at < DOUBLE_PRESS_MS) _pageShield = Object.assign({}, _press, { at: now });
     };
 
-    // Registered once. A primary press only: mouse, touch, pen.
-    document.addEventListener('pointerdown', (e) => {
+    // Registered once. A primary press only: mouse, touch, pen. Ahead of Bootstrap's own (window.fccHearFirst).
+    const hearFirst = window.fccHearFirst || ((type, fn) => document.addEventListener(type, fn, true));
+    hearFirst('pointerdown', (e) => {
         if (e.button > 0) return;
         const now = Date.now();
         const shield = _pageShield;
@@ -1820,9 +1825,9 @@ window.commitBulkMove = () => {
             stripWas: _stripSpool,
             tile: tileEl ? Number(tileEl.dataset.auditTile) : null,
         });
-    }, true);
+    });
     ['mousedown', 'pointerup', 'mouseup', 'click', 'dblclick'].forEach((type) => {
-        document.addEventListener(type, (e) => {
+        hearFirst(type, (e) => {
             if (!_pageEating || Date.now() - _pageEating > 2000) return;
             if (type === 'click' && !e.detail) return;      // a key's click: not this press
             if (e.button > 0) return;
@@ -1832,7 +1837,7 @@ window.commitBulkMove = () => {
                 const was = _pageEating;
                 setTimeout(() => { if (_pageEating === was) _pageEating = 0; }, 0);   // and its dblclick
             }
-        }, true);
+        });
     });
     document.addEventListener('pointercancel', () => { _pageEating = 0; }, true);
 
@@ -2100,9 +2105,10 @@ window.commitBulkMove = () => {
                     </div>
                     <div class="d-flex flex-wrap justify-content-end gap-2">
                         <button id="fcc-audit-panel-find" class="btn btn-sm btn-outline-info"
-                                title="A spool here with no label to scan: find it by its name, colour, brand or number, and pick it (/).">🔎 Find a spool</button>
+                                title="A spool here with no label to scan: find it by its name, color, brand or number, and pick it (/).">🔎 Find a spool</button>
                         <button id="fcc-audit-panel-loose" class="btn btn-sm btn-outline-info"
                                 title="Every spool filed at a room or a cart itself, with no more exact place. Read-only: it changes nothing in this audit.">🧺 Loose spools</button>
+                        ${window.fccHeaderHelpHtml ? window.fccHeaderHelpHtml('fcc-audit-panel-overlay') : ''}
                         <button id="fcc-audit-panel-close" class="btn btn-sm btn-outline-light"
                                 title="Hide the panel: the audit keeps running, and scans still go to it. The 🕵️ audit pill brings it back.">Hide</button>
                     </div>
@@ -2426,7 +2432,11 @@ window.commitBulkMove = () => {
         });
         window.registerShortcut({
             id: 'audit-find', scope: 'Audit Panel', keys: ['/'],
-            description: 'Find a spool with no label to scan by its name, colour, brand or number, and pick it: it counts as found here.',
+            description: 'Find a spool with no label to scan by its name, color, brand or number, and pick it: found here, or an Extra when FCC has it somewhere else.',
+        });
+        window.registerShortcut({
+            id: 'audit-hide', scope: 'Audit Panel', keys: ['Esc'],
+            description: 'Hide the panel: the audit goes on, and the 🕵️ pill brings it back.',
         });
     }
 
@@ -2507,9 +2517,9 @@ window.commitBulkMove = () => {
     // Past the timeout the server may well still be parking. Only for no answer: an
     // exception after a park landed must not read as this.
     const _parkNotAnswered = () => {
-        const msg = "FCC didn't answer, so the park may not have finished. Check the Activity Log before moving anything.";
+        const msg = "FCC didn't answer, so the spools may not all have moved. Check the Activity Log before moving anything.";
         _parkRefused(msg);
-        if (window.logClientEvent) window.logClientEvent(`⚠️ ${msg}`, 'WARNING');
+        if (window.logClientEvent) window.logClientEvent(`⚠️ ${msg}`, 'WARNING');   // log-text-ok: constant words
         if (typeof updateLogState === 'function') updateLogState(true);
     };
 
@@ -2751,6 +2761,7 @@ window.commitBulkMove = () => {
             <div class="fcc-audit-report-panel" role="dialog" aria-modal="true" aria-labelledby="fcc-audit-report-title">
                 <div class="fcc-audit-report-top">
                     <div id="fcc-audit-report-title">${_keepWhole(place ? `📝 Audit Report: ${place}` : '📝 Audit Report')}</div>
+                    ${window.fccHeaderHelpHtml ? window.fccHeaderHelpHtml(REPORT_ID) : ''}
                     <button type="button" id="fcc-audit-report-close" class="btn btn-sm btn-outline-light">Close</button>
                 </div>
                 <div class="fcc-audit-report-summary">${_escapeHtml(rep.summary || '')}</div>
@@ -2953,7 +2964,8 @@ window.commitBulkMove = () => {
 // for any temps that DIFFER (writes them via /api/update_filament), and offers
 // to queue the spool's label. Built on mountOverlay per project convention
 // (z-index / focus-guard / escape are handled there).
-window.promptPrusamentMatched = (res) => {
+// `readAt`: when the QR it answers was read.
+window.promptPrusamentMatched = (res, readAt = Date.now()) => {
     if (typeof window.mountOverlay !== 'function') {
         showToast(`✅ Matched ${res.filament_name || 'filament'}`, 'success', 4000);
         return;
@@ -2975,19 +2987,19 @@ window.promptPrusamentMatched = (res) => {
         .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
     const filledHtml = filled.length
-        ? `<div class="text-success small mb-2">🌡️ Backfilled: ${filled.map(f => esc(LABELS[f] || f)).join(', ')}</div>`
-        : `<div class="text-muted small mb-2">Temps already current — nothing to backfill.</div>`;
+        ? `<div class="text-success small mb-2">🌡️ Filled in from Prusament's page: ${filled.map(f => esc(LABELS[f] || f)).join(', ')}</div>`
+        : `<div class="text-muted small mb-2">No blank temperatures to fill in.</div>`;
 
     const conflictHtml = conflicts.length ? `
         <div id="pm-temp-section" class="border border-warning rounded p-2 mb-2" style="background:#2a2a2a;">
-            <div class="text-warning small mb-1">⚠️ Prusament's current spec differs from your saved temps:</div>
+            <div class="text-warning small mb-1">⚠️ Prusament's page gives other temperatures than this filament's:</div>
             ${conflicts.map(c => `
                 <div class="d-flex justify-content-between small text-light">
                     <span>${esc(c.label || LABELS[c.field] || c.field)}</span>
                     <span><span style="color:#adb5bd;">${esc(c.current)}°C</span> &rarr; <span class="text-info fw-bold">${esc(c.scanned)}°C</span></span>
                 </div>`).join('')}
             ${editingThis ? `<div class="text-warning small mt-1">⚠️ ${esc(heldWords)}</div>`
-                : `<button id="pm-update-temps" class="btn btn-sm btn-warning w-100 mt-2">Update to Prusament's spec</button>`}
+                : `<button id="pm-update-temps" class="btn btn-sm btn-warning w-100 mt-2">Use Prusament's temperatures</button>`}
         </div>` : '';
 
     // L200 — spool weight-field corrections (total / tare), confirm-gated. Since Group
@@ -3059,7 +3071,7 @@ window.promptPrusamentMatched = (res) => {
             ? `<button id="pm-update-weights" class="btn btn-sm btn-success w-100 mt-2">📦 Update spool weights</button>` : '';
         weightHtml = `
             <div id="pm-weight-section" class="border border-success rounded p-2 mb-2" style="background:#2a2a2a;">
-                <div class="text-success small mb-1">📦 Prusament's spec differs from this spool's weights:</div>
+                <div class="text-success small mb-1">📦 Prusament's weights for this spool differ from FCC's:</div>
                 ${rowLines}
                 ${remLine}
                 ${keepHtml}
@@ -3071,8 +3083,9 @@ window.promptPrusamentMatched = (res) => {
 
     if (editingThis && (conflicts.length || (sw && sw.rows && sw.rows.length))) showToast(heldWords, 'warning', 7000);
     const content = `
-        <div class="p-3" style="max-width:26.25rem; background:#1e1e1e; color:#fff; border:1px solid #444; border-radius:8px;">
-            <h6 class="text-info mb-1">🎯 Matched Prusament spool</h6>
+        <div class="p-3" style="position:relative; max-width:26.25rem; background:#1e1e1e; color:#fff; border:1px solid #444; border-radius:8px;">
+            ${window.fccCornerHelpHtml ? window.fccCornerHelpHtml('fcc-prusament-matched-overlay', 'window') : ''}
+            <h6 class="text-info mb-1" style="padding-right:2rem;">🎯 Matched Prusament spool</h6>
             <div class="mb-2"><strong>${esc(name)}</strong> <span class="text-muted">— Spool #${esc(sid)}</span></div>
             ${filledHtml}
             ${conflictHtml}
@@ -3094,6 +3107,18 @@ window.promptPrusamentMatched = (res) => {
     });
     const ov = handle.element;
     const close = () => { try { handle.cleanup(); } catch (_) { /* noop */ } };
+    // It gives way to a window a scan opens, which would lie under it, and to the slot picker
+    // a box's label opens (slot_picker.js), as 🧺 Loose spools does: the wizard for a new
+    // Prusament spool opened behind it, and nothing seemed to happen (Group 73). Only to a scan
+    // read after its QR (one may have waited while the QR was answered): the spool window of
+    // the scan before it, slow to come, leaves its questions up.
+    const giveWay = () => {
+        ['show.bs.modal', 'show.bs.offcanvas'].forEach((type) => document.removeEventListener(type, toAScans));
+        if (ov.isConnected) close();
+    };
+    const toAScans = () => { if (!ov.isConnected || state.lastScanEnterAt > readAt) giveWay(); };
+    ['show.bs.modal', 'show.bs.offcanvas'].forEach((type) => document.addEventListener(type, toAScans));
+    ov.fccGiveWay = giveWay;
     // Review of Group 66.10 (E3, older than 66.10): a press that closes this window, or
     // takes a section away from under the pointer, shields the next press, so the second
     // press of a double click reaches nothing behind it (Group 62.3's rule). Only while the
@@ -3148,7 +3173,7 @@ window.promptPrusamentMatched = (res) => {
             body: JSON.stringify({ id: fid, data }),
         }).then(r => r.json()).then(d => {
             if (d && d.success) {
-                showToast(`🌡️ Updated ${conflicts.length} temp(s) on ${name} to Prusament's spec`, 'success', 4000);
+                showToast(`🌡️ ${name} has Prusament's temperatures now`, 'success', 4000);
                 const section = ov.querySelector('#pm-temp-section');
                 if (section && ov.querySelector('#pm-update-weights')) {
                     if (pointer) shield();
@@ -3158,14 +3183,15 @@ window.promptPrusamentMatched = (res) => {
                     close();
                 }
             } else {
-                showToast((d && d.msg) || 'Temp update rejected', 'error', 7000);
+                showToast((d && d.msg) || "The temperatures weren't changed: Spoolman refused it.", 'error', 7000);
                 updateBtn.disabled = false;
-                updateBtn.textContent = "Update to Prusament's spec";
+                updateBtn.textContent = "Use Prusament's temperatures";
             }
-        }).catch(() => {
-            showToast('Temp update failed (network)', 'error', 7000);
+        }).catch((e) => {
+            showToast(window.fccNoAnswer('the temperatures were changed',
+                ov.isConnected ? 'Press it again: it sends them again.' : 'Open the filament to see.', e), 'error', 7000);
             updateBtn.disabled = false;
-            updateBtn.textContent = "Update to Prusament's spec";
+            updateBtn.textContent = "Use Prusament's temperatures";
         });
     };
 
@@ -3317,7 +3343,7 @@ window.promptPrusamentMatched = (res) => {
                     // total, empty weight or used grams are no longer what this window
                     // showed (Group 66.10), or it holds them already. Not an error: say why
                     // and leave the button off, a new scan shows the spool as it is now.
-                    const msg = named(d.msg || 'Weight update not applied');
+                    const msg = named(d.msg || "The weights weren't changed.");
                     showToast(msg, 'warning', 8000);
                     sayOnWeights(msg, 'warning');
                     // The server writes no Activity Log line for these but `changed` (its answer
@@ -3334,7 +3360,7 @@ window.promptPrusamentMatched = (res) => {
                         holdOn();
                     }
                 } else {
-                    const msg = named((d && (d.msg || d.error)) || 'Weight update rejected');
+                    const msg = named((d && (d.msg || d.error)) || "The weights weren't changed.");
                     showToast(msg, 'error', 7000);
                     sayOnWeights(msg, 'error');
                     // The check of the review's fixes (E9): an error the server logged nothing of
@@ -3385,21 +3411,13 @@ const ejectAllFromScan = () => {
 const _ejectModeOwnsScans = () => state.ejectMode && !state.auditActive && !state.bulkMoveActive;
 const _ejectModeWarn = (msg) => {
     showToast(msg, 'warning', 7000);
-    if (window.logClientEvent) window.logClientEvent(`⚠️ ${msg}`, 'WARNING');
-};
-const _isSingleHeadRow = (row, id) => {
-    if (!row) return false;
-    if (window.isToolheadType(row.Type)) return true;
-    // A dual-role printer that is its own (only) head, the old Core One shape.
-    if (row.Type !== 'Printer') return false;
-    const heads = (row.toolheads || []).map(t => String((t && t.location_id) || '').toUpperCase()).filter(Boolean);
-    return heads.length > 0 && heads.every(h => h === id);
+    if (window.logClientEvent) window.logClientEvent(`⚠️ ${(window.escHtml || String)(msg)}`, 'WARNING');
 };
 const _ejectModeLocationScan = (res) => {
     const id = String(res.id || '').toUpperCase();
     const rows = state.allLocations || [];
     const row = rows.find(l => String(l.LocationID || '').toUpperCase() === id);
-    if (!_isSingleHeadRow(row, id)) {
+    if (!window.isOneSpoolHeadRow(row)) {
         _ejectModeWarn(`Eject mode: ${id} isn't a toolhead, so nothing was ejected. Scan a spool or a toolhead label, or turn eject mode off.`);
         return;
     }
@@ -3436,6 +3454,8 @@ const _ejectModeLocationScan = (res) => {
 const _slotScanOutcome = (r, { stored = false, head = null, prior = null } = {}) => {
     if (r && (r.action === 'assignment_done' || r.action === 'assignment_partial')) {
         const movedId = r.moved;
+        // Its toasts name it with its swatch and name, as this page's buffer holds it (Group 72).
+        const named = { [movedId]: window.fccSpoolRef(state.heldSpools.find(s => s.id === movedId)) };
         if (movedId != null) {
             state.heldSpools = state.heldSpools.filter(s => s.id !== movedId);
             _markAssignedOut(movedId); // 21.6 — don't let a stale pulse resurrect it
@@ -3449,10 +3469,10 @@ const _slotScanOutcome = (r, { stored = false, head = null, prior = null } = {})
         const msg = stored
             ? `📦 #${movedId} stored in ${r.location} slot ${r.slot}${window.storeToastTail(prior || { expectedFeed: head })}${extraMsg}`
             : `✅ Loaded #${movedId} into ${r.location}:${r.slot}${extraMsg}`;
-        showToast(msg, partial ? 'info' : 'success', partial ? 5000 : 4000);
+        showToast(msg, partial ? 'info' : 'success', partial ? 5000 : 4000, named);
         if (r.not_deployed) {
             // In the box, but the bound toolhead did not get it.
-            showToast(`⚠️ #${movedId} is in ${r.location}:${r.slot} but was NOT deployed to ${r.not_deployed_target || 'its toolhead'}: ${r.not_deployed}`, 'warning', 7000);
+            showToast(`⚠️ #${movedId} is in ${r.location}:${r.slot} but was NOT deployed to ${r.not_deployed_target || 'its toolhead'}: ${r.not_deployed}`, 'warning', 7000, named);
         }
         window.toastIntoBuffer(handedBack);
         return true;
@@ -3550,6 +3570,7 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
     if (!text) return;
     const upper = text.toUpperCase();
     const locKey = upper.trim();
+    const scanReadAt = capturedAt || Date.now();
     // The Activity Log draws its lines as HTML: a scan's text in one is escaped
     // (Group 61 review).
     const escLog = window.escHtml || ((s) => s);
@@ -3621,7 +3642,7 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
         if (cancelQr) {
             const said = 'That cancel QR belongs to a dialog that has closed — ignored';
             if (openQuestion.flash) openQuestion.flash(said);
-            if (window.logClientEvent) window.logClientEvent(`ℹ️ ${said} ("${escLog(text)}")`, 'INFO');
+            if (window.logClientEvent) window.logClientEvent(`ℹ️ ${said} ("${escLog(text)}")`, 'INFO');   // log-text-ok: constant words
             unread();
             return;
         }
@@ -3634,7 +3655,7 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
             if (openQuestion.flash) openQuestion.flash(
                 'Ignored a second read of Cancel: it answered the question before this one. Scan it again in a moment to cancel this one.');
             if (window.logClientEvent) window.logClientEvent(
-                `ℹ️ A second read of CMD:CANCEL was ignored, so "${escLog(openQuestion.title)}" stays open: the first read answered the question before it`, 'INFO');
+                `ℹ️ A second read of the Cancel QR was ignored, so "${escLog(openQuestion.title)}" stays open: the first read answered the question before it`, 'INFO');
             unread();
             return;
         }
@@ -3704,9 +3725,9 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
     const staleCancel = /CMD:CANCEL:\S/.test(upper);
     const secondCancel = upper === 'CMD:CANCEL' && (capturedAt || Date.now()) - _questionCancelledAt < LOC_REPEAT_MS;
     if ((staleCancel || secondCancel) && (state.auditActive || state.bulkMoveActive)) {
-        const said = staleCancel ? 'That cancel QR belongs to a dialog that has closed — ignored' : 'Ignored a second read of CMD:CANCEL';
+        const said = staleCancel ? 'That cancel QR belongs to a dialog that has closed — ignored' : 'Ignored a second read of the Cancel QR';
         showToast(said, 'info', 4000);
-        if (window.logClientEvent) window.logClientEvent(`ℹ️ Scan "${escLog(text)}" ignored: ${said}`, 'INFO');
+        if (window.logClientEvent) window.logClientEvent(`ℹ️ Scan "${escLog(text)}" ignored: ${said}`, 'INFO');   // log-text-ok: constant words
         return;
     }
     // Group 58 (Derek, 2026-11-03): the audit's report window takes no scan. It goes, and
@@ -3874,7 +3895,7 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
         const why = pending ? "the dialog isn't on screen yet — scan again once it is visible"
                             : 'that confirmation was dismissed';
         showToast(`Confirm scan ignored: ${why}`, 'warning', 7000);
-        if (window.logClientEvent) window.logClientEvent(`⚠️ Confirm scan ignored: ${why}`, 'WARNING');
+        if (window.logClientEvent) window.logClientEvent(`⚠️ Confirm scan ignored: ${why}`, 'WARNING');   // log-text-ok: constant words
     };
     const onScreen = (id) => !!(window.isGatingModalOnScreen && window.isGatingModalOnScreen(id));
     // Group 58 review: the audit's panel (z 20000) covers a gating dialog (z 1100), so
@@ -3987,8 +4008,10 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                     // Buffer Empty → treat as pickup: read slot contents and
                     // put the spool in the buffer. Log explicitly on success
                     // so the user's Activity Log reflects what happened.
-                    fetch(`/api/get_contents?id=${res.location}`)
-                        .then(r => r.json())
+                    // Read strictly: the plain read answers [] when Spoolman doesn't, and a
+                    // full slot was called empty (Group 71's review).
+                    fetch(`/api/get_contents?id=${encodeURIComponent(res.location)}&strict=1`)
+                        .then(r => { if (!r.ok) throw new Error("FCC couldn't read it from Spoolman"); return r.json(); })
                         .then(items => {
                             const item = items.find(i => String(i.slot) === String(res.slot));
                             if (item) {
@@ -3998,12 +4021,12 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                                     state.heldSpools.unshift({ id: item.id, display: item.display, color: item.color, color_direction: item.color_direction, remaining_weight: item.remaining_weight, details: item.details, archived: item.archived });
                                     renderBuffer();
                                     showToast(`✋ Picked up #${item.id} from ${res.location}:SLOT:${res.slot}`, 'success', 2500);
-                                    fetch('/api/log_event', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ msg: `✋ Pickup: Spool #${item.id} from <b>${res.location}:SLOT:${res.slot}</b>`, level: 'INFO' }) });
+                                    if (window.logClientEvent) window.logClientEvent(`✋ Pickup: Spool #${item.id} from <b>${escLog(res.location)}:SLOT:${escLog(res.slot)}</b>`, 'INFO');
                                 }
                             } else {
                                 showToast(`Slot ${res.slot} on ${res.location} is empty — opening manager`, 'info', 3000);
                                 if (window.logClientEvent) window.logClientEvent(
-                                    `⚠️ Slot scan ${res.location}:SLOT:${res.slot} — slot is empty (opened manager)`,
+                                    `⚠️ Slot scan ${escLog(res.location)}:SLOT:${escLog(res.slot)} — slot is empty (opened manager)`,
                                     'WARNING'
                                 );
                                 openManage(res.location);
@@ -4011,17 +4034,17 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                         })
                         .catch(e => {
                             console.error(e);
-                            showToast("Error looking up slot", "error", 5000);
+                            showToast(`Couldn't read ${res.location} slot ${res.slot} from Spoolman, so nothing was picked up. Scan it again in a moment.`, 'error', 7000);
                             if (window.logClientEvent) window.logClientEvent(
-                                `❌ Slot pickup failed for ${res.location}:SLOT:${res.slot}: ${e && e.message ? e.message : 'network error'}`,
+                                `❌ Slot pickup failed for ${escLog(res.location)}:SLOT:${escLog(res.slot)}: ${escLog(e && e.message ? e.message : 'network error')}`,
                                 'ERROR'
                             );
                         });
                 } else if (res.action === 'assignment_bad_slot') {
                     const limit = res.max_slots != null ? ` (has ${res.max_slots} slots)` : '';
-                    showToast(`❌ Slot ${res.slot} invalid for ${res.location}${limit}`, 'error', 5000);
+                    showToast(`❌ Slot ${res.slot} invalid for ${res.location}${limit}`, 'error', 7000);
                 } else if (res.action === 'assignment_bad_target') {
-                    showToast(`❌ ${res.location} isn't a valid load target`, 'error', 5000);
+                    showToast(`❌ ${res.location} isn't a valid load target`, 'error', 7000);
                 } else if (res.action === 'assignment_requires_confirm') {
                     // The server asks before it loads: a printing head (the
                     // yes / no), or a bound slot's head already running a spool
@@ -4075,7 +4098,7 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                                             const what = (r2 && (r2.msg || r2.action)) || 'no answer';
                                             showToast(`⚠️ Assign after confirm: ${what} — check the Activity Log`, 'warning', 7000);
                                             if (window.logClientEvent) window.logClientEvent(
-                                                `⚠️ Slot-scan confirm replay got an unexpected answer: ${what}`, 'WARNING');
+                                                `⚠️ Slot-scan confirm replay got an unexpected answer: ${escLog(what)}`, 'WARNING');
                                         }
                                     }
                                     document.dispatchEvent(
@@ -4115,7 +4138,7 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                 if (!text.toUpperCase().startsWith('LOC:')) {
                     const msg = "⚠️ Legacy Location Label Scanned! Features may be limited. Print a new LOC: label when possible.";
                     showToast(msg, "warning", 3500);
-                    fetch('/api/log_event', { method: 'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({msg: "SCAN LOG: Legacy Location Barcode Scanned (" + text + ")", level: "WARNING"}) });
+                    if (window.logClientEvent) window.logClientEvent(`SCAN LOG: Legacy Location Barcode Scanned (${escLog(text)})`, 'WARNING');
                 }
                 // The double-scan rule: the same label again right after it opened
                 // the manager or Quick-Picked its spool clears that and opens the
@@ -4133,12 +4156,12 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                     // printer. Detect single-occupancy targets up-front and
                     // pass only the topmost spool; keep the rest in the buffer
                     // so the user can scan their next destination.
-                    const locData = state.allLocations.find(l => l.LocationID === res.id);
+                    const locData = window.fccPlaceRow(res.id);
                     const locType = (locData && locData.Type) ? String(locData.Type).toLowerCase() : '';
                     // L271 Phase 5: Wall Shelf/Row are structural grouping nodes —
                     // never seat spools on them (keep the buffer so the user can rescan).
                     if (locType === 'wall shelf' || locType === 'row') {
-                        showToast("That's a structural Wall Shelf/Row node — it can't hold spools. Scan a section or box instead.", "warning", 7000);
+                        showToast("A Wall Shelf or a Row only groups places, so no spool goes there. Scan a section or a box instead.", "warning", 7000);
                         state.lastScannedLoc = null;
                         return;
                     }
@@ -4170,7 +4193,8 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                     const singleOccupancy = isSingleSpoolType || (maxSpools > 0 && maxSpools <= 1);
                     if (singleOccupancy && state.heldSpools.length > 1) {
                         const top = state.heldSpools[0];
-                        showToast(`Toolhead holds 1 spool — assigning #${top.id}; ${state.heldSpools.length - 1} stays in buffer`, "info", 5000);
+                        const rest = state.heldSpools.length - 1;
+                        showToast(`${res.id} holds one spool: #${top.id} goes there, and the other ${rest === 1 ? 'one stays' : `${rest} stay`} in your buffer.`, "info", 5000);
                         performContextAssign(res.id, null, false, [top.id]);
                     } else {
                         performContextAssign(res.id);
@@ -4178,7 +4202,7 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                     state.lastScannedLoc = null;
                     return;
                 }
-                const locData = state.allLocations.find(l => l.LocationID === res.id);
+                const locData = window.fccPlaceRow(res.id);
                 const spool = _quickPickItem(locData, res);
                 if (spool) {
                     state.heldSpools.unshift({ id: spool.id, display: spool.display, color: spool.color, color_direction: spool.color_direction, remaining_weight: spool.remaining_weight, details: spool.details, archived: spool.archived, location: spool.location, is_ghost: spool.is_ghost, slot: spool.slot, deployed_to: spool.deployed_to });
@@ -4199,14 +4223,14 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                     // "is empty" would be a guess. The manager re-reads it.
                     showToast(`Couldn't read ${res.id} from Spoolman — opening it so you can check.`, 'warning', 7000);
                     if (window.logClientEvent) window.logClientEvent(
-                        `⚠️ Location scan ${res.id} — ${res.contents_error} (opened manager)`, 'WARNING');
+                        `⚠️ Location scan ${escLog(res.id)} — ${escLog(res.contents_error)} (opened manager)`, 'WARNING');
                     openManage(res.id); _noteScannedLoc(res.id);
                     return;
                 }
                 if (!res.contents || res.contents.length === 0) {
                     showToast(`📭 ${res.id} is empty — no spools here. Use the manager to add one.`, 'info', 6000);
                     if (window.logClientEvent) window.logClientEvent(
-                        `📭 Location scan ${res.id} — no spools attached (opened manager)`,
+                        `📭 Location scan ${escLog(res.id)} — no spools attached (opened manager)`,
                         'WARNING'
                     );
                     openManage(res.id); _noteScannedLoc(res.id);
@@ -4242,7 +4266,7 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                 // legacy id. Prompt the user to disambiguate. "Use selected"
                 // re-routes through processScan with explicit ID:NNN so the
                 // normal spool path runs (buffer add, etc.).
-                // "Print new label" is handled inside the picker module.
+                // "Queue a new label" is handled inside the picker module.
                 // Group 61: with the pick's own source. A pick from the list
                 // is no label scan ('keyboard'): sent as 'barcode', it marked
                 // the spool's label as printed and verified, and the spool
@@ -4266,7 +4290,7 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                 } else {
                     // Fallback: log and bail rather than silently auto-pick.
                     console.warn("[inv_cmd] showLegacySpoolPicker missing; ambiguous scan dropped");
-                    showToast(`Multiple spools share legacy ID ${res.legacy_id} — open Backlog to print fresh labels`, "warning", 6000);
+                    showToast(`Several spools share the old label ${res.legacy_id}: print new labels from 🏷️ Label Backlog.`, "warning", 7000);
                 }
             } else if (res.type === 'filament') {
                 // L128 follow-up (2026-05-15): see spool branch — reverted
@@ -4277,11 +4301,11 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
             } else if (res.type === 'prusament_matched') {
                 // Matched an existing spool: the backend already backfilled blank
                 // temps. The overlay summarizes that, resolves any differing-temp
-                // conflicts (Update to Prusament's spec), and offers queue-label.
+                // conflicts (Use Prusament's temperatures), and offers queue-label.
                 if (res.status === 'error') {
                     showToast(res.msg || 'Prusament temp backfill failed', 'error', 7000);
                 } else if (typeof window.promptPrusamentMatched === 'function') {
-                    window.promptPrusamentMatched(res);
+                    window.promptPrusamentMatched(res, scanReadAt);
                 } else {
                     showToast(`✅ Matched ${res.filament_name || 'filament'}`, 'success', 4000);
                 }
@@ -4312,6 +4336,9 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                 //     keeping them adds nothing, said in a toast and the Activity Log.
                 const escWords = window.escHtml || ((x) => x);
                 const url = res.url || '';
+                // The window about the last spool, which may lie over an open wizard.
+                const matched = document.getElementById('fcc-prusament-matched-overlay');
+                if (matched && typeof matched.fccGiveWay === 'function') matched.fccGiveWay();
                 const startAdd = () => {
                     if (typeof window.openWizardModal !== 'function') return;
                     const editing = window.wizardEditingSpool ? window.wizardEditingSpool() : null;
@@ -4494,14 +4521,14 @@ const performContextAssign = (tid, slot = null, confirmedHeads = [], spoolIdsOve
         // "⏳ Checking XL…" while the chain asked the printer).
         const filling = (payload.slot != null && payload.slot !== '') ? payload.slot : payload.picked_slot;
         setProcessing(true, { label: window.printerLabelForTarget ? window.printerLabelForTarget(tid, filling) : null });
-        // Only a request that got no answer says "failed": an exception in the
-        // success handling below follows a move that landed, so it goes to the
-        // console (as it always did) and never toasts a failure over it.
+        // Only for a request that got no answer: an exception in the success handling
+        // below follows a move that landed, so it goes to the console (as it always did)
+        // and never toasts a failure over it. The move may have landed.
         const noAnswer = (e) => {
             setProcessing(false);
-            showToast(`❌ Assign to ${tid} failed: ${(e && e.message) || 'network error'} — check the Activity Log`, 'error', 7000);
-            if (window.logClientEvent) window.logClientEvent(
-                `❌ Assign to ${tid} got no answer: ${(e && e.message) || 'network error'}`, 'ERROR');
+            const words = window.fccNoAnswer(`the move to ${tid} went through`, 'Check the Activity Log before you try again.', e);
+            showToast(`⚠️ ${words}`, 'error', 7000);
+            if (window.logClientEvent) window.logClientEvent(`⚠️ ${(window.escHtml || String)(words)}`, 'ERROR');
             end('failed');
         };
         // A question the user cancelled moved nothing; a replaced one, or one
@@ -4805,7 +4832,8 @@ const _askRecordSource = (pick, sid, host) => {
         // second click of a double click on that recorded a home nobody had read. Cancel
         // takes a click at once; Enter and the QRs answer at once (`acts`, never the click).
         const armMs = window.questionArmMs ? window.questionArmMs() : 700;
-        const armed = (fn) => (window.armedClick ? window.armedClick(fn, armMs) : fn);
+        const closing = window.fccClosingClick || ((fn) => fn);
+        const armed = (fn) => (window.armedClick ? window.armedClick(closing(fn), armMs) : fn);
         const acts = new Map();
         feeds.forEach((f, i) => {
             if (!f.free) return;
@@ -4817,7 +4845,7 @@ const _askRecordSource = (pick, sid, host) => {
         acts.set(noneBtn, () => finish(''));
         acts.set(cancelBtn, () => finish(null));
         noneBtn.onclick = armed(() => finish(''));
-        cancelBtn.onclick = () => finish(null);
+        cancelBtn.onclick = closing(() => finish(null));
         // Heard on the document while it is on top and the ⌨️ list is down (Group 62.4):
         // on its own overlay they went dead after a click on its words, which moves the
         // focus to the page.
@@ -4959,7 +4987,7 @@ const _placementFor = async (pick, sid, host, loc) => {
 // 'failed' | 'stopped', placement}. Its host closing ends it too (Group 40
 // review, BD-1): a question that stepped back re-opened the picker over a modal
 // that had gone.
-const _placeOne = async ({ loc, sid, host = null, step = '', send }) => {
+const _placeOneNow = async ({ loc, sid, host = null, step = '', send }) => {
     const shown = (el) => !!(el && el.classList && el.classList.contains('show'));
     const hostWasShown = shown(host);
     for (;;) {
@@ -4976,7 +5004,16 @@ const _placeOne = async ({ loc, sid, host = null, step = '', send }) => {
         return Object.assign({ outcome: 'failed' }, out || {}, { placement });
     }
 };
+// While a spool is being placed, window.askPrintChange (inv_core.js) waits: a loop places
+// its next spool in the same breath as this one's answer, so its question about a print
+// opens after the last picker, never between two.
+let _placing = 0;
+const _placeOne = async (args) => {
+    _placing += 1;
+    try { return await _placeOneNow(args); } finally { _placing -= 1; }
+};
 window.placeOneWithPicker = _placeOne;
+window.fccPlacingSpools = () => _placing > 0;
 
 let _pickerLoop = null;
 // `ids` (Group 40.5): the spools to place (the DEPOSIT card's one), else the
@@ -4985,7 +5022,7 @@ const _placeBufferWithPicker = async (box, ids = null) => {
     if (_pickerLoop) {
         const why = `Still placing your buffer into ${_pickerLoop.box}: finish or cancel that first`;
         showToast(why, 'warning', 7000);
-        if (window.logClientEvent) window.logClientEvent(`⚠️ LOC:${box} ignored: ${why}`, 'WARNING');
+        if (window.logClientEvent) window.logClientEvent(`⚠️ LOC:${(window.escHtml || String)(box)} ignored: ${(window.escHtml || String)(why)}`, 'WARNING');
         return;
     }
     const queue = (Array.isArray(ids) && ids.length ? ids : state.heldSpools.map(s => s.id)).map(id => ({ id }));
@@ -5036,7 +5073,7 @@ const _summarizePickerLoop = (loop, queue) => {
         if (loop.stop === 'stopped' && !loop.placed.length && left.length) {
             showToast(`Nothing placed in ${loop.box}: ${left[0]} stays in your buffer`, 'info', 4000);
             if (window.logClientEvent) window.logClientEvent(
-                `ℹ️ Slot picker for ${loop.box} closed — ${left[0]} stays in the buffer, nothing moved`, 'INFO');
+                `ℹ️ Slot picker for ${(window.escHtml || String)(loop.box)} closed — ${left[0]} stays in the buffer, nothing moved`, 'INFO');
         }
         return;
     }
@@ -5048,7 +5085,7 @@ const _summarizePickerLoop = (loop, queue) => {
     const text = `📦 ${loop.box}: ${parts.join('; ') || 'nothing placed'}${after}`;
     showToast(text, (left.length || loop.stop) ? 'info' : 'success', 6000);
     if (window.logClientEvent) window.logClientEvent(
-        `${loop.stop === 'failed' ? '⚠️' : 'ℹ️'} Box picker for ${loop.box}: ${parts.join('; ') || 'nothing placed'}${after}`,
+        `${loop.stop === 'failed' ? '⚠️' : 'ℹ️'} Box picker for ${(window.escHtml || String)(`${loop.box}: ${parts.join('; ') || 'nothing placed'}${after}`)}`,
         loop.stop === 'failed' ? 'WARNING' : 'INFO');
 };
 window._placeBufferWithPicker = _placeBufferWithPicker;
@@ -5068,7 +5105,7 @@ const UNDO_TIMEOUT_MS = 120000;     // a big park's Undo reads and writes every 
 const _undoNotAnswered = () => {
     const msg = "FCC didn't answer, so the Undo may not have finished. Check the Activity Log before pressing it again.";
     showToast(msg, 'error', 7000);
-    if (window.logClientEvent) window.logClientEvent(`⚠️ ${msg}`, 'WARNING');
+    if (window.logClientEvent) window.logClientEvent(`⚠️ ${msg}`, 'WARNING');   // log-text-ok: constant words
     if (typeof updateLogState === 'function') updateLogState(true);
 };
 
@@ -5078,7 +5115,7 @@ const _undoNotAnswered = () => {
 const _undoNotAsked = () => {
     const msg = "FCC didn't answer, so nothing was undone. Try again in a moment.";
     showToast(msg, 'error', 7000);
-    if (window.logClientEvent) window.logClientEvent(`⚠️ ${msg}`, 'WARNING');
+    if (window.logClientEvent) window.logClientEvent(`⚠️ ${msg}`, 'WARNING');   // log-text-ok: constant words
 };
 
 const triggerUndo = (opts = {}) => {

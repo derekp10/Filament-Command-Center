@@ -305,7 +305,7 @@ def test_a_head_audit_parks_nothing(env, place):
     assert "audit_ended" in scan(env, "CMD:DONE")
     assert no_writes(env)
     assert spools(env)[1]["location"] == place
-    assert "<b>Left alone:</b> #1 Some Brand PLA (Red) → loaded in a toolhead slot" in report(env)
+    assert "<b>Left alone:</b> #1 Some Brand PLA (Red) → loaded on a toolhead" in report(env)
 
 
 def test_a_spool_filed_on_a_multi_head_printers_row_is_parked(env):
@@ -341,10 +341,10 @@ def test_only_stays_end_the_audit_with_a_report(env):
 
 
 @pytest.mark.parametrize("rec, buffered, want", [
-    ({"id": 5, "is_ghost": True, "location": "LR"}, [], "deployed to a live toolhead"),
+    ({"id": 5, "is_ghost": True, "location": "LR"}, [], "loaded on a toolhead"),
     ({"id": 5, "archived": True, "location": "LR"}, [], "archived"),
     ({"id": 5, "location": "LR"}, [5], "in the scan buffer"),
-    ({"id": 5, "location": "XL-1"}, [], "loaded in a toolhead slot"),
+    ({"id": 5, "location": "XL-1"}, [], "loaded on a toolhead"),
     ({"id": 5, "location": "LR"}, [], ""),
     ({"id": None, "location": "LR"}, [0], "in the scan buffer"),     # as Bulk Move's int(sid or 0)
 ])

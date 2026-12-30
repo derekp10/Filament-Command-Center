@@ -341,7 +341,7 @@ def test_reject_descendant_cycle(api_base_url, require_server):
             "LocationID": parent, "Name": "t", "Type": "Cart", "Max Spools": "0",
             "parent_id": child}}, timeout=10)
         assert r.status_code == 400
-        assert "cycle" in str(r.json().get("error", "")).lower()
+        assert r.json().get("error") == "That place is inside this one, so it can't be its parent."
         # unchanged
         assert _all(api_base_url)[parent]["parent_id"] == room
     finally:
@@ -436,7 +436,7 @@ def test_type_dropdown_is_data_driven_with_new_types():
 def test_custom_type_support_present():
     js = _read("static", "js", "modules", "inv_loc_mgr.js")
     assert "_addLocCustomType" in js and "fcc.locMgr.customTypes" in js, "custom types persisted"
-    assert "_customType" in js and "_typeVal" in js, "saveLocation: custom Type wins over the dropdown"
+    # That a typed Type wins over the dropdown: tests/test_location_editor_save_71_js.py.
 
 
 def test_parent_selector_markup_present():
@@ -455,10 +455,8 @@ def test_savelocation_sends_parent_contract():
     assert "type: 'Storage'" in js, "global Add must default the Type to Storage"
 
 
-def test_wall_shelf_row_section_badges_and_exclusion():
-    core = _read("static", "js", "modules", "inv_core.js")
-    for b in ("t === 'Wall Shelf'", "t === 'Row'", "t === 'Section'"):
-        assert b in core, f"badge branch missing {b}"
+def test_wall_shelf_and_row_are_excluded_from_the_wizards_picker():
+    """Their badges, and a Section's, are pinned as they are drawn by test_type_badge_71.py."""
     wiz = _read("static", "js", "modules", "inv_wizard.js")
     assert "type === 'wall shelf' || type === 'row'" in wiz, "grouping nodes excluded from wizard picker"
 

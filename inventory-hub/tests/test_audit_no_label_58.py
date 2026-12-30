@@ -177,7 +177,7 @@ def test_a_label_read_with_no_place_yet_does_nothing(env):
     add_spool(env, 5, "LR-MDB-1")
     scan(env, "CMD:AUDIT")
     env["logs"].clear()
-    assert read_label(env, 5) == {"type": "error", "msg": "Scan a Location first!"}
+    assert read_label(env, 5) == {"type": "error", "msg": "Scan the label of the place you are auditing first."}
     assert writes(env) == [] and wire(env, 5) is None and session()["found_by"] == {}
 
 

@@ -27,6 +27,7 @@ Base proof (b9d62439): every test fails there.
 """
 from __future__ import annotations
 
+import html
 import json
 from pathlib import Path
 
@@ -148,9 +149,10 @@ return { once, said: said(), queue: queue(), logs: logs(), copies: posts('/api/s
     assert res["queue"] == ["spool:57"] and res["held"] == [2]
     assert res["said"] == [ADDED_57, COPY_57], res["said"]
     assert res["copies"] == [{"key": "spool:57", "add": 1}]
-    assert res["logs"] == [["INFO", "🏷️ #57's label was queued from its card's QR."],
-                           ["INFO", "🏷️ Another copy of #57's label was queued from its card's QR: "
-                                    "it prints 2 copies now."]], res["logs"]
+    # as the Activity Log draws them: its lines are HTML
+    assert [[level, html.unescape(msg)] for level, msg in res["logs"]] == [
+        ["INFO", "🏷️ #57's label was queued from its card's QR."],
+        ["INFO", "🏷️ Another copy of #57's label was queued from its card's QR: it prints 2 copies now."]], res["logs"]
     assert res["labelReads"] == 0
 
 
@@ -310,7 +312,7 @@ def test_no_door_toasts_added_on_its_own_any_more():
     the helper only one door used are gone."""
     texts = [p.read_text(encoding="utf-8") for p in (ROOT / "static" / "js" / "modules").glob("*.js")]
     texts += [p.read_text(encoding="utf-8") for p in (ROOT / "templates").rglob("*.html")]
-    for gone in ("'Added to Print Queue'", "'Added to Queue'", "Label added to print queue!",
+    for gone in ("'Added to Print Queue'", "'Added to Queue'", "Label added to print queue!", "to Print Queue`",
                  "addToQueueWithToast", "handleLabelClick"):
         assert not any(gone in t for t in texts), gone
     loc_mgr = (ROOT / "static" / "js" / "modules" / "inv_loc_mgr.js").read_text(encoding="utf-8")

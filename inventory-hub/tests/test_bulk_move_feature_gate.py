@@ -185,7 +185,7 @@ def test_cmd_bulkmove_rescan_on_a_stale_session_is_refused_when_off(client, monk
     with patch.object(routes_scan, "_bulk_moves_enabled", return_value=False):
         resp = client.post("/api/identify_scan", json={"text": "CMD:BULKMOVE"})
     body = resp.get_json()
-    assert body["type"] == "error" and "CMD:CANCEL" in body["msg"], body
+    assert body["type"] == "error" and "Press ❌ Cancel" in body["msg"], body
     assert armed_session["last_activity_ts"] == 1.0
 
 
@@ -200,7 +200,7 @@ def test_an_armed_session_cannot_be_driven_when_off(client, monkeypatch, armed_s
         resp = client.post("/api/identify_scan", json={"text": text})
     body = resp.get_json()
     assert body["type"] == "error", body
-    assert "turned off" in body["msg"].lower() and "CMD:CANCEL" in body["msg"], body
+    assert "turned off" in body["msg"].lower() and "Press ❌ Cancel" in body["msg"], body
     assert armed_session["active"] is True, "only a cancel may clear the session"
     assert armed_session["last_activity_ts"] == 1.0, "a refused scan refreshed the idle watchdog"
     assert any("turned off" in m.lower() for m, _ in logs), "no Activity Log line for the refusal"

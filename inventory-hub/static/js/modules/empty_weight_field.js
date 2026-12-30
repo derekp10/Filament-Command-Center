@@ -28,6 +28,11 @@
 //     shows what it inherits (or nothing) is drawn again from it; an own value, a
 //     typed one and Use Vendor's stay. It fires no input and no onChange (code, not
 //     the person).
+//   - a scan's keys that reached the box and were taken back (the weight boxes' capture
+//     in inv_core.js marks its `input` event: fccPutBack) are no person's input: a box
+//     that showed what it inherits shows it again, unless the person had made that very
+//     figure their own (`own`: typed the same, or Use Vendor). Group 73's review: the E
+//     of a "LEG:" label made the manufacturer's weight the filament's own at Save.
 //   - source(): what the last draw showed ('spool' = the record's own, 'filament',
 //     'vendor', or null), and isTouched().
 //   - hint (an option, beside badge): a note that says what the badge says (Edit
@@ -71,6 +76,7 @@
         let cascade = null;       // the {spoolWt, filamentWt} last given to setFromCascade
         let drawn = { source: null, text: input.value };   // what the last draw put in the box
         let touched = false;      // a person's input, Use Vendor or setValue since the last draw
+        let own = false;          // they gave the box the very text it was drawn with
         // Torn down (the box bound again, a window opened anew): this handle writes nothing
         // more into the box it shares with the new binding (review round 2 of Group 66,
         // Q1-07: an earlier Edit Filament open's late vendor read redrew the next open's box
@@ -114,6 +120,7 @@
             input.value = (value !== null && value !== undefined) ? value : '';
             drawn = { source: input.value === '' ? null : source, text: input.value };
             touched = false;
+            own = false;
             showBadge(drawn.source);
         };
 
@@ -141,6 +148,7 @@
             if (dead) return;
             input.value = (v === null || v === undefined) ? '' : v;
             touched = true;
+            own = true;
             clearBadge();
         };
 
@@ -160,9 +168,16 @@
             }
         };
 
-        const onInput = () => {
-            touched = true;
-            clearBadge();
+        const onInput = (e) => {
+            const asDrawn = input.value === drawn.text && !(input.validity && input.validity.badInput);
+            if (e && e.fccPutBack && asDrawn && !own) {
+                touched = false;
+                showBadge(drawn.source);
+            } else {
+                if (asDrawn && !(e && e.fccPutBack)) own = true;
+                touched = true;
+                clearBadge();
+            }
             if (typeof onChange === 'function') onChange(input.value);
         };
         input.addEventListener('input', onInput);
@@ -171,6 +186,7 @@
             if (!cachedVendor || !cachedVendor.empty_spool_weight) return;
             input.value = cachedVendor.empty_spool_weight;
             touched = true;
+            own = true;
             clearBadge();
             if (typeof onChange === 'function') onChange(input.value);
         };

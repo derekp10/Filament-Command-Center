@@ -479,6 +479,13 @@ def _no_home_unassign_msg(spool_id):
     return f"#{spool_id} is on {loc} with no saved home. Unassign it?"
 
 
+def _not_moved_words(spool_id):
+    """An eject or an unassign that didn't go through: it couldn't be read, was refused, or its
+    answer was lost (it may have landed)."""
+    return (f"#{spool_id} may not have moved: Spoolman refused it or didn't answer. "
+            "Check where it is, then try again.")
+
+
 @app.route('/api/manage_contents', methods=['POST'])
 def api_manage_contents():
     data = request.json
@@ -699,7 +706,7 @@ def api_manage_contents():
         elif result is True:
             return jsonify({"success": True, "spool_id": spool_id, **report})
         else:
-            return jsonify({"success": False, "msg": "DB Update Failed"})
+            return jsonify({"success": False, "msg": _not_moved_words(spool_id)})
     elif action == 'force_unassign':
         result = logic.perform_force_unassign(spool_id, confirm_active_print=confirm_active_print)
         if isinstance(result, dict) and result.get('status') == 'requires_confirm':
@@ -712,7 +719,7 @@ def api_manage_contents():
             })
         if result:
             return jsonify({"success": True})
-        return jsonify({"success": False, "msg": "DB Update Failed"})
+        return jsonify({"success": False, "msg": _not_moved_words(spool_id)})
     elif action == 'add':
         origin = data.get('origin', '')
         # Group 39.1: a move confirms by head (`confirmed_toolheads`); the
@@ -826,11 +833,11 @@ _BULK_MOVES_OFF_MSG = "Bulk Moves is turned off. Enable it in ⚙️ Settings �
 def _bulk_moves_off_scan_answer():
     """The scan path's refusal while Bulk Moves is off: an error the scanner UI
     toasts, plus an Activity Log line (CLAUDE.md: every scan outcome does both).
-    Names CMD:CANCEL when a session is still armed, because that is the one scan
-    an armed session still answers."""
+    Names the panel's ❌ Cancel when a session is still armed: its panel stays, and a
+    cancel is the one thing an armed session still answers."""
     msg = _BULK_MOVES_OFF_MSG
     if state.BULK_MOVE_SESSION.get('active'):
-        msg += " Scan CMD:CANCEL to clear the bulk move that is still armed."
+        msg += " Press ❌ Cancel on the 🔀 panel to clear the bulk move that is still armed."
     state.add_log_entry(f"⚠️ {msg}", "WARNING", "ffaa00")
     return jsonify({"type": "error", "msg": msg})
 
@@ -1287,7 +1294,7 @@ def _compute_prusament_spool_weight_diff(matched, fil, obj):
                 blocked_fix = _pm_blocked_fix(cur_used, eff_initial, scanned_net)
             else:
                 updates['initial_weight'] = scanned_net
-                rows.append({"key": "initial_weight", "label": "Total (net)",
+                rows.append({"key": "initial_weight", "label": "Filament when full",
                              "current": eff_initial, "scanned": scanned_net,
                              "from": _pm_from(matched.get('initial_weight'), fil.get('weight'))})
 
@@ -1295,7 +1302,7 @@ def _compute_prusament_spool_weight_diff(matched, fil, obj):
     if scanned_tare and scanned_tare > 0:
         if eff_tare is None or abs(scanned_tare - eff_tare) > _PM_WEIGHT_TOL:
             updates['spool_weight'] = scanned_tare
-            rows.append({"key": "spool_weight", "label": "Empty spool (tare)",
+            rows.append({"key": "spool_weight", "label": "Empty spool",
                          "current": eff_tare, "scanned": scanned_tare,
                          "from": _pm_from(matched.get('spool_weight'), fil.get('spool_weight'),
                                           fil_vendor.get('empty_spool_weight'))})
@@ -2010,8 +2017,8 @@ def api_identify_scan():
             # already running (they end it explicitly via CMD:CANCEL/CMD:DONE).
             state.AUDIT_SESSION['last_activity_ts'] = time.time()
             state.add_log_entry(
-                "🕵️‍♀️ Audit already in progress — scan a Location to continue, "
-                "or CMD:CANCEL to end.", "INFO", "ff00ff")
+                "🕵️‍♀️ An audit is running already: scan on, or press ❌ Cancel Audit "
+                "(or scan the QR under it) to end it.", "INFO", "ff00ff")
             return jsonify(_AUDIT_SCAN_ANSWER)
         # L298 Phase 2 — audit and bulk move are mutually exclusive scan modes
         # (they share CMD:DONE / CMD:CANCEL, and this audit gate runs FIRST, so
@@ -2107,8 +2114,8 @@ def api_identify_scan():
         if state.BULK_MOVE_SESSION.get('active'):
             state.BULK_MOVE_SESSION['last_activity_ts'] = time.time()
             state.add_log_entry(
-                "🔀 Bulk move already in progress — scan a location, "
-                "CMD:DONE to commit, or CMD:CANCEL to bail.", "INFO", "00d4ff")
+                "🔀 A bulk move is armed already: scan a place's label, or press "
+                "🔀 Commit Move or ❌ Cancel on its panel.", "INFO", "00d4ff")
             return jsonify({"type": "command", "cmd": "clear"})
         _ok, _why = logic.can_start_bulk_move()
         if not _ok:
@@ -2148,8 +2155,8 @@ def api_identify_scan():
     # for the chosen spool (helps unwind the ambiguity over time).
     if res['type'] == 'ambiguous':
         state.add_log_entry(
-            f"⚠️ Legacy ID {html.escape(str(res.get('legacy_id', '?')), quote=False)} matches "
-            f"{len(res.get('candidates') or [])} spools — pick one to continue",
+            f"⚠️ Old label {html.escape(str(res.get('legacy_id', '?')), quote=False)} stands for "
+            f"{len(res.get('candidates') or [])} spools: pick the one you have",
             "WARNING", "ffaa00",
         )
         return jsonify({
@@ -2377,16 +2384,12 @@ def api_identify_scan():
         # like the Core One IS its own single deploy slot (Type:"Printer",
         # Max Spools "1"). Without this, LOC:CORE1:SLOT:1 scans would 400.
         # Group 53 review (rb-6): the Types are locations_db's, read as the scan
-        # runs (a copy kept here refused a head Type added to TOOLHEAD_TYPES). The
-        # row's Type is compared as the row holds it, untrimmed, as the move engine
-        # compares it (logic._holds_one_spool, its dryer branch): a padded Type is
-        # refused here rather than reaching an engine that would misread it, e.g.
-        # file a spool on a padded head row as a plain place without unloading the
-        # one on it. One trimmed Type read for every door is a follow-up.
-        container_types = locations_db.TOOLHEAD_TYPES | {locations_db.DRYER_BOX_TYPE,
-                                                         locations_db.PRINTER_ROW_TYPE}
+        # runs (a copy kept here refused a head Type added to TOOLHEAD_TYPES). A Type
+        # a hand edit typed another way is the one it is already (Group 71.4: the
+        # loader's rule), here and in the move engine alike.
         tgt_type = tgt_info.get('Type') if tgt_info else None
-        if not tgt_info or tgt_type not in container_types:
+        if not tgt_info or not (locations_db.is_head_or_printer_type(tgt_type)
+                                or tgt_type == locations_db.DRYER_BOX_TYPE):
             found_type = tgt_info.get('Type') if tgt_info else 'missing'
             state.add_log_entry(
                 f"❌ Slot scan target <b>{state.esc(target)}</b> invalid (type={state.esc(found_type)}) — scan dropped",
@@ -2464,8 +2467,7 @@ def api_identify_scan():
         # free, never unseating a spool filed there since the tile was drawn. A
         # blind scan of a slot's label sends nothing: an explicit slot, as
         # always. A single-slot box keeps its own slot-1 rule either way. The
-        # Type as the check above read it, as the row holds it (untrimmed): a
-        # padded box was refused there and never gets here.
+        # Type as the check above read it.
         shown_empty = ((request.json or {}).get('shown_empty') is True
                        and tgt_type == locations_db.DRYER_BOX_TYPE and max_slots > 1)
         slot_kw = {'picked_slot': slot} if shown_empty else {'target_slot': slot}

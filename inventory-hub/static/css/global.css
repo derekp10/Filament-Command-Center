@@ -373,7 +373,8 @@ body {
 #fil-spool-count[data-read="failed"] {
     border: 1px dashed currentColor;
 }
-.fcc-fil-read-notice {
+.fcc-fil-read-notice,
+.fcc-feeds-unread {
     background: #2b2200;
     color: #ffd54a;
     border: 1px solid #ffd54a;
@@ -383,6 +384,8 @@ body {
     font-weight: bold;
     font-size: var(--fcc-fs-small);
 }
+/* A dryer box's feeds FCC couldn't read, in the size of that section's own words. */
+.fcc-feeds-unread { font-size: 1rem; }
 @media (max-width: 991.98px) {
     .navbar {
         height: auto;
@@ -953,8 +956,10 @@ body {
     text-align: center;
     width: 80%;
     max-width: 37.5rem;
-    pointer-events: none;
+    pointer-events: none;      /* the space between toasts; a toast itself takes the pointer */
 }
+/* A press that began on the page is the page's to its end, a toast come up under it or not (inv_core.js). */
+.fcc-press-on-page .toast-msg { pointer-events: none; }
 
 /* While the ⌨️ shortcut list is up (20200 / 20201, above every overlay; the class is
    shortcuts_registry.js's), a scan's toast is drawn over it: scans work under the list,
@@ -1004,8 +1009,11 @@ body {
 /* A help button in a Bootstrap header sits beside the ✕ however the title is laid out:
    it takes the free space before it (the ✕'s own auto margin would split that space
    with it and float the button mid-header), and the ✕ keeps a small gap. */
-.modal-header .fcc-help-btn { margin-left: auto; }
-.modal-header .fcc-help-btn + .btn-close { margin-left: 0.5rem; }
+.modal-header .fcc-help-btn,
+.offcanvas-header .fcc-help-btn,
+.fcc-help-head { margin-left: auto; }
+.modal-header .fcc-help-btn + .btn-close,
+.offcanvas-header .fcc-help-btn + .btn-close { margin-left: 0.5rem; }
 /* A question's ? (inv_core.js's confirmActivePrint, and window.fccCornerHelpHtml for the
    Quick-Swap question and "Record it as coming from…") has no ✕ to sit beside: it takes
    the top right corner, and the title's own padding keeps it clear of it. */
@@ -1042,6 +1050,23 @@ body {
     font-weight: bold;
     margin-bottom: 20px;
     animation: popIn 0.3s ease-out;
+    /* Group 71.6b: a click on it clears it and goes no further (inv_core.js, showToast). Its
+       words can't be selected: a finger held on it, or a Ctrl+A, would take them in. */
+    pointer-events: auto;
+    user-select: none;
+    /* Group 71.7: a run with no space in it (an address, a link) breaks at the edge, where it ran
+       past it and off a phone's screen. */
+    overflow-wrap: anywhere;
+}
+/* On a phone, held upright or sideways, a long toast's words are smaller, so it covers less of the
+   screen. On a bigger screen they stay big, to be read from farther away (Derek, 2026-12-26: "A is
+   good for desktop or large screens. B is best for mobile"). */
+@media (max-width: 575.98px), (max-height: 480px) {
+    .toast-msg[data-long] { font-size: 1.25rem; }
+}
+/* Room for FCC's longest words ("Unknown/Invalid") to stand whole there, at any Text size. */
+@media (max-width: 575.98px) {
+    .toast-msg { padding-inline: 14px; font-size: max(var(--fcc-fs-small), min(2rem, 8.5vw)); }
 }
 
 @keyframes popIn {
@@ -1395,10 +1420,20 @@ body {
     padding: 0.25rem 0.5rem !important;
 }
 
+/* An old label's number can be long with no space in it (Spoolman's own import writes one):
+   it wraps in its own room, and the weight beside it stays on the card (Group 71). */
+.fcc-subtext, .text-line-1 { overflow-wrap: anywhere; }
+/* A DEPLOYED tile's number, in the middle of what its weight leaves it, the weight at the
+   right: under the number when one line can't hold both. */
+.fcc-tile-number-row { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; }
+.fcc-tile-number { flex: auto; }
+.fcc-tile-weight { flex: none; white-space: nowrap; }
+
 .fcc-subtext {
-    font-size: 0.85rem;
-    color: #aaa;
-    /* On a card's lightest edge: the one look's halo (50.8), its own dimmer grey. */
+    font-size: var(--fcc-fs-small);
+    /* A card's old label number, on its lightest edge: the one look, white in the halo
+       (50.8). Its own grey (#aaa) all but vanished on a light spool (Group 71.1). */
+    color: #fff;
     text-shadow: var(--fcc-text-halo);
 }
 
@@ -1823,6 +1858,22 @@ body {
 .fcc-apc-sections.fcc-apc-sections-tiles {
     grid-template-columns: minmax(0, 1fr);
     gap: 0.75rem;
+}
+/* Two lists of one tile each (`pair`, the mid-print change question): side by side, one
+   above the other on a phone, each tile its column's width. */
+.fcc-apc-pair .fcc-apc-sections.fcc-apc-sections-tiles {
+    grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr));
+}
+.fcc-apc-pair .fcc-spool-tiles {
+    grid-template-columns: minmax(0, 1fr);
+}
+/* A phone too narrow for a name's longest word in three columns (fccFitQuestion): the word
+   breaks, a swatch and its number never. */
+.fcc-apc-pair.fcc-keep-whole-off .fcc-apc-btns > .btn {
+    overflow-wrap: anywhere;
+}
+.fcc-keep-whole-off .fcc-spool-ref .fcc-keep-whole {
+    white-space: nowrap;
 }
 .fcc-apc-section-tiles .fcc-apc-section-head {
     margin-bottom: 4px;

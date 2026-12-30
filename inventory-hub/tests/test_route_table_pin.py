@@ -41,11 +41,11 @@ EXPECTED_ROUTES = [
     ("/api/create_filament", "POST", "api_create_filament"),
     ("/api/create_inventory_wizard", "POST", "api_create_inventory_wizard"),
     ("/api/dashboard_pulse", "GET,POST", "api_dashboard_pulse"),
-    ("/api/dryer_box/<loc_id>/bindings", "GET", "api_dryer_box_bindings_get"),
-    ("/api/dryer_box/<loc_id>/bindings", "PUT", "api_dryer_box_bindings_put"),
-    ("/api/dryer_box/<loc_id>/bindings/<slot>", "PUT", "api_single_slot_binding_put"),
-    ("/api/dryer_box/<loc_id>/slot_order", "GET", "api_dryer_box_slot_order_get"),
-    ("/api/dryer_box/<loc_id>/slot_order", "PUT", "api_dryer_box_slot_order_put"),
+    ("/api/dryer_box/<path:loc_id>/bindings", "GET", "api_dryer_box_bindings_get"),
+    ("/api/dryer_box/<path:loc_id>/bindings", "PUT", "api_dryer_box_bindings_put"),
+    ("/api/dryer_box/<path:loc_id>/bindings/<slot>", "PUT", "api_single_slot_binding_put"),
+    ("/api/dryer_box/<path:loc_id>/slot_order", "GET", "api_dryer_box_slot_order_get"),
+    ("/api/dryer_box/<path:loc_id>/slot_order", "PUT", "api_dryer_box_slot_order_put"),
     ("/api/dryer_boxes/slots", "GET", "api_all_dryer_box_slots"),
     ("/api/edit_spool_wizard", "POST", "api_edit_spool_wizard"),
     ("/api/external/fields", "GET", "api_external_fields"),
@@ -108,6 +108,7 @@ EXPECTED_ROUTES = [
     ("/api/materials", "GET", "api_materials"),
     ("/api/placement_options", "GET", "api_placement_options"),  # Group 40.1 slot picker model
     ("/api/print_batch_csv", "POST", "api_print_batch_csv"),
+    ("/api/print_change", "POST", "api_print_change"),  # Group 72 a mid-print change's answer
     ("/api/print_queue/mark_printed", "POST", "api_print_queue_mark_printed"),
     ("/api/print_queue/pending", "GET", "api_print_queue_pending"),
     ("/api/print_queue/set_flag", "POST", "api_print_queue_set_flag"),
@@ -141,6 +142,8 @@ EXPECTED_ROUTES = [
     ("/api/state/queue/counts", "POST", "api_state_queue_counts"),  # Group 70d.2
     ("/api/state/queue/remove", "POST", "api_state_queue_remove"),  # Group 70's review
     ("/api/state/queue/sets", "GET", "api_state_queue_sets"),  # Group 70c: what each location set prints
+    ("/api/type_badges", "GET", "api_type_badges"),  # Group 71.5: the location badges' colors
+    ("/api/type_badges", "POST", "api_type_badge_set"),
     ("/api/undo", "POST", "api_undo"),
     ("/api/unknown/archive", "POST", "api_unknown_archive"),  # Group 69.1 write off lost spools
     ("/api/update_filament", "POST", "api_update_filament"),

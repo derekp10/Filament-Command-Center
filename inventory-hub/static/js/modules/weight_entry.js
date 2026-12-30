@@ -61,7 +61,7 @@
             // "0.645kg" or "6,45" and saved them.
             inputType: 'text',
             inputmode: 'decimal',
-            hint: 'used = initial − (gross − empty_tare)',
+            hint: 'left = what the scale says − the empty spool',
         },
         net: {
             label: 'Net',
@@ -69,23 +69,23 @@
             placeholder: 'e.g. 425',
             inputType: 'text',
             inputmode: 'decimal',
-            hint: 'used = initial − net',
+            hint: 'left = your number',
         },
         additive: {
             label: 'Additive',
-            inputLabel: 'Delta consumed (e.g. +50, -20)',
+            inputLabel: 'Grams used since (+25), or taken back (-10)',
             placeholder: '+25 or -10',
             inputType: 'text',
             inputmode: 'decimal',
-            hint: 'used = current_used + delta',
+            hint: 'used = used so far + your number',
         },
         set_used: {
             label: 'Set Used',
-            inputLabel: 'Target used weight',
+            inputLabel: 'Grams used in all',
             placeholder: 'e.g. 575',
             inputType: 'text',
             inputmode: 'decimal',
-            hint: 'used = value (override)',
+            hint: 'used = your number',
         },
     };
 
@@ -117,8 +117,9 @@
             // directly (gross − tare) and report it via payload.derived_initial.
             allowUnknownInitial = false,
             // Group 55.3: a help key (help_texts.js) draws a ? beside the × that opens
-            // this window's help: the Quick-Weigh's 'quick-weigh'. The wizard's Weigh
-            // from Scale passes none (that help's words are the Quick-Weigh's).
+            // this window's help: the Quick-Weigh's 'quick-weigh', and the wizard's own
+            // 'wizard-weigh' for its Weigh from Scale (Group 73), which fills in the
+            // wizard's boxes and saves nothing.
             helpKey = '',
             onSubmit = null,
             onCancel = null,
@@ -184,15 +185,15 @@
                 <div style="padding:14px 18px;">
                     <div style="margin-bottom:10px;">${headerDisplay}</div>
                     <div id="fcc-we-meta" style="color:#bbb;font-size:0.88rem;margin-bottom:12px;line-height:1.5;">
-                        <span>Empty spool tare: <strong id="fcc-we-tare-val" style="color:#eee;">${currentEmpty !== null ? fmtG(currentEmpty) : 'unknown'}</strong>
+                        <span>Empty spool weight: <strong id="fcc-we-tare-val" style="color:#eee;">${currentEmpty !== null ? fmtG(currentEmpty) : 'unknown'}</strong>
                             <span id="fcc-we-tare-badge" style="display:${(currentSource === 'filament' || currentSource === 'vendor') ? '' : 'none'};
                                 margin-left:6px;font-size:var(--fcc-fs-label);
                                 background:#264b5d;color:#9fd6e6;border-radius:4px;padding:1px 6px;"
-                                title="Inherited via Spool > Filament > Vendor cascade.">
+                                title="This spool has none of its own: this is its filament's or its manufacturer's.">
                                 ↩ from <span id="fcc-we-tare-source">${escapeHtml(currentSource || '')}</span>
                             </span>
                         </span><br>
-                        <span>Initial weight: <strong style="color:#eee;">${initialKnown ? fmtG(initial) : 'unknown — set from what’s on the spool'}</strong>
+                        <span>Net weight (full): <strong style="color:#eee;">${initialKnown ? fmtG(initial) : 'unknown — set from what’s on the spool'}</strong>
                               &nbsp;·&nbsp; Currently used: <strong style="color:#eee;">${fmtG(currentUsed)}</strong></span>
                     </div>
                     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
@@ -200,7 +201,7 @@
                         <button type="button" id="fcc-we-set-default"
                                 class="btn btn-link btn-sm p-0"
                                 style="color:#9fd6e6;font-size:var(--fcc-fs-small);text-decoration:none;"
-                                title="Use the current mode as the default the next time this overlay opens. Shortcut: D">
+                                title="Open in this mode next time. Shortcut: D">
                             Set as default
                         </button>
                     </div>
@@ -353,17 +354,17 @@
                 // value) too, not just Gross-below-tare.
                 warnEl.textContent = (r.capped === 'low')
                     ? (mode === 'gross'
-                        ? '⚠ Gross is below the empty-spool weight — clamped to 0.'
-                        : '⚠ Value clamped to 0 (cannot go negative).')
+                        ? '⚠ That is less than the empty spool weighs: it counts as 0 g left.'
+                        : '⚠ That is less than nothing left: it counts as 0 g.')
                     : '';
                 return;
             }
-            previewEl.innerHTML = `Initial <strong>${fmtG(initial)}</strong> &nbsp;→&nbsp; ` +
+            previewEl.innerHTML = `Full <strong>${fmtG(initial)}</strong> &nbsp;→&nbsp; ` +
                 `Used <strong>${fmtG(r.used_weight)}</strong> &nbsp;·&nbsp; ` +
                 `Remaining <strong>${fmtG(r.remaining)}</strong>`;
             previewEl.style.color = '#cfd';
-            if (r.capped === 'high') warnEl.textContent = '⚠ Value clamped to initial_weight.';
-            else if (r.capped === 'low') warnEl.textContent = '⚠ Value clamped to 0 (cannot go negative).';
+            if (r.capped === 'high') warnEl.textContent = '⚠ That leaves less than nothing: it counts as all used.';
+            else if (r.capped === 'low') warnEl.textContent = '⚠ That leaves more than a full spool: it counts as full, 0 g used.';
             else warnEl.textContent = '';
         }
 
@@ -454,7 +455,7 @@
                     allow_unknown_initial: allowUnknownInitial,
                 });
                 if (r.error || r.requires_empty) {
-                    warnEl.textContent = 'Could not compute used_weight.';
+                    warnEl.textContent = "FCC couldn't work out the used weight from that.";
                     return;
                 }
                 // Report the mode that actually computed used_weight so the

@@ -28,8 +28,10 @@
     // One dialog's help (Group 55.3; the words live in help_texts.js):
     //   {key, title, match, lines, scopes, sections}
     //   match: what the dialog is on screen. {modal: 'id'} a Bootstrap modal,
+    //     {offcanvas: 'id'} a Bootstrap side panel (the global search),
     //     {overlay: 'id' or ['id', ...]} a mountOverlay root, {overlayHas: 'selector'}
-    //     a mountOverlay whose root is or holds a match; an entry may name several.
+    //     a mountOverlay whose root is or holds a match, {swal: 'class'} a SweetAlert2
+    //     popup with that class (its customClass.popup); an entry may name several.
     //   lines: plain sentences. scopes: shortcut scopes whose keys are listed under them.
     //   sections: [{title, lines, scopes, when: 'selector'}], each shown only while
     //     an element matching `when` is on screen in the dialog (the Quick-Swap grid in
@@ -125,13 +127,20 @@
 
     function _helpHtml(c) {
         const e = c.entry;
-        let html = _linesHtml(e.lines);
+        let html = '';
         const scopes = [].concat(e.scopes || []);
-        (e.sections || []).forEach((sec) => {
-            if (!_sectionShows(sec, c.el)) return;
+        const draw = (sec) => {
             html += `<div class="fcc-help-sub">${_esc(sec.title || '')}</div>` + _linesHtml(sec.lines);
             [].concat(sec.scopes || []).forEach((sc) => { if (!scopes.includes(sc)) scopes.push(sc); });
-        });
+        };
+        const sections = (e.sections || []).filter((sec) => _sectionShows(sec, c.el));
+        // Group 73: opened for a question a window raised (its section's `when` names the
+        // question itself), the question's words come first, then the window's, under its name.
+        const asked = sections.filter((sec) => !!(sec.when && c.el && c.el.id && sec.when === `#${c.el.id}`));
+        asked.forEach(draw);
+        if (asked.length) html += `<div class="fcc-help-sub">${_esc(e.title)}</div>`;
+        html += _linesHtml(e.lines);
+        sections.filter((sec) => !asked.includes(sec)).forEach(draw);
         scopes.forEach((sc) => {
             const rows = shortcuts.filter((s) => (s.scope || 'Global') === sc);
             if (rows.length) html += _scopeHtml(sc, rows);
@@ -318,8 +327,10 @@
     };
 
     // The dialog that is on top and has help, or null (then ? opens the full list).
-    // A mountOverlay sits above every Bootstrap modal, so the top one decides when one
-    // is mounted: one without help (the audit panel, the log list) gets the full list.
+    // A mountOverlay sits above every Bootstrap modal and every SweetAlert2 popup, so the
+    // top one decides when one is mounted: one without help (the log list) gets the full
+    // list. Then a popup on screen: one whose class no entry names gets the full list.
+    // Then the Bootstrap windows, the global search (an offcanvas) among them.
     const _shownOrder = [];
     function _entryForOverlay(root) {
         for (const entry of helps.values()) {
@@ -333,31 +344,45 @@
         }
         return null;
     }
-    function _entryForModal(modal) {
+    function _entryForWindow(win) {
         for (const entry of helps.values()) {
-            if ((entry.match || {}).modal === modal.id) return entry;
+            const m = entry.match || {};
+            if (win.id && (m.modal === win.id || m.offcanvas === win.id)) return entry;
         }
         return null;
     }
-    function _topModal() {
-        const shown = Array.from(document.querySelectorAll('.modal.show'));
+    function _entryForPopup(popup) {
+        for (const entry of helps.values()) {
+            const cls = (entry.match || {}).swal;
+            if (cls && popup.classList.contains(cls)) return entry;
+        }
+        return null;
+    }
+    function _topWindow() {
+        // An offcanvas counts from the first frame of its slide-in until its slide-out
+        // starts, as for Escape (inv_loc_mgr.js).
+        const shown = Array.from(document.querySelectorAll('.modal.show, .offcanvas.showing, .offcanvas.show:not(.hiding)'));
         if (!shown.length) return null;
         const z = (el) => parseInt(getComputedStyle(el).zIndex, 10) || 0;
         shown.sort((a, b) => (z(a) - z(b)) || (_shownOrder.indexOf(a) - _shownOrder.indexOf(b)));
         return shown[shown.length - 1];
     }
     function _helpContext() {
-        if (window.Swal && typeof window.Swal.isVisible === 'function' && window.Swal.isVisible()) return null;
         const roots = Array.from(document.querySelectorAll('[data-overlay-mount="1"]'));
         if (roots.length) {
             const top = roots.find((el) => window.isTopOverlay && window.isTopOverlay(el)) || roots[roots.length - 1];
             const entry = _entryForOverlay(top);
             return entry ? { entry, el: top } : null;
         }
-        const modal = _topModal();
-        if (!modal) return null;
-        const entry = _entryForModal(modal);
-        return entry ? { entry, el: modal } : null;
+        if (window.Swal && typeof window.Swal.isVisible === 'function' && window.Swal.isVisible()) {
+            const popup = typeof window.Swal.getPopup === 'function' ? window.Swal.getPopup() : null;
+            const entry = popup ? _entryForPopup(popup) : null;
+            return entry ? { entry, el: popup } : null;
+        }
+        const win = _topWindow();
+        if (!win) return null;
+        const entry = _entryForWindow(win);
+        return entry ? { entry, el: win } : null;
     }
     // Read by tests: the help ? would open now (its key), or null for the full list.
     window.fccHelpContextKey = () => { const c = _helpContext(); return c ? c.entry.key : null; };
@@ -385,18 +410,20 @@
         else _open('all', null);
     }
 
-    // The order Bootstrap modals were shown in (two shown at once: the later is on top),
-    // and the help closing with the dialog it was opened for.
-    document.addEventListener('show.bs.modal', (e) => {
+    // The order Bootstrap windows were shown in (two shown at once: the later is on top),
+    // and the help closing with the dialog it was opened for. A SweetAlert2 popup says
+    // nothing on the document: its caller tells us (window.fccCloseHelpFor in willClose).
+    const BS_KINDS = ['modal', 'offcanvas'];
+    BS_KINDS.forEach((kind) => document.addEventListener(`show.bs.${kind}`, (e) => {
         const i = _shownOrder.indexOf(e.target);
         if (i !== -1) _shownOrder.splice(i, 1);
         _shownOrder.push(e.target);
-    });
-    document.addEventListener('hidden.bs.modal', (e) => {
+    }));
+    BS_KINDS.forEach((kind) => document.addEventListener(`hidden.bs.${kind}`, (e) => {
         const i = _shownOrder.indexOf(e.target);
         if (i !== -1) _shownOrder.splice(i, 1);
         if (_isUp() && ctx && ctx.el === e.target) _close(null, true);
-    });
+    }));
     // overlay_mount.js says when a mountOverlay is cleaned up (Group 55.3).
     document.addEventListener('fcc:overlay-closed', (e) => {
         const gone = e && e.detail && e.detail.element;
@@ -405,13 +432,12 @@
     // A dialog's help goes when another dialog opens over that dialog (a scan goes on
     // under the help, and a window or question it opened was drawn under the help,
     // unseen). The full list from the title bar stays up as it always has.
-    document.addEventListener('show.bs.modal', (e) => {
-        if (_isUp() && ctx && ctx.el !== e.target) _close(null, true);
-    });
-    document.addEventListener('fcc:overlay-opened', (e) => {
-        const el = e && e.detail && e.detail.element;
-        if (_isUp() && ctx && el && ctx.el !== el) _close(null, true);
-    });
+    // A SweetAlert2 popup's didOpen says so itself: Force Location, opened once its places were
+    // read, came up under the spool window's help, the keyboard in its filter (Group 73).
+    const _givesWay = (el) => { if (_isUp() && ctx && el && ctx.el !== el) _close(null, true); };
+    BS_KINDS.forEach((kind) => document.addEventListener(`show.bs.${kind}`, (e) => _givesWay(e.target)));
+    document.addEventListener('fcc:overlay-opened', (e) => _givesWay(e && e.detail && e.detail.element));
+    window.fccHelpGivesWay = _givesWay;
     // The help keeps the keyboard while it is up: a focus moving into it is no
     // Bootstrap window's business (its focus trap pulled the focus back to the window
     // under the help, and after a close a person's Enter pressed that window's first
@@ -436,8 +462,10 @@
     // _close) reaches nothing: its pointerdown, mousedown, pointerup, mouseup, click and
     // dblclick, the events Group 58's _shieldPage stops for the audit (the floating pills
     // act on pointerup). A primary press only; a click from the keyboard (detail 0) is no
-    // press. Any press ends the shield: this one, or one somewhere else.
-    document.addEventListener('pointerdown', (e) => {
+    // press. Any press ends the shield: this one, or one somewhere else. Bootstrap must not
+    // hear it first either (window.fccHearFirst).
+    const hearFirst = window.fccHearFirst || ((type, fn) => document.addEventListener(type, fn, true));
+    hearFirst('pointerdown', (e) => {
         if (e.button > 0) return;
         const first = _closedBy;
         _closedBy = null;
@@ -446,9 +474,9 @@
             _eating = performance.now();
             e.stopImmediatePropagation();
         }
-    }, true);
+    });
     ['mousedown', 'pointerup', 'mouseup', 'click', 'dblclick'].forEach((type) => {
-        document.addEventListener(type, (e) => {
+        hearFirst(type, (e) => {
             if (!_eating || performance.now() - _eating > 2000) return;
             if (type === 'click' && !e.detail) return;
             if (e.button > 0) return;
@@ -458,7 +486,7 @@
                 const was = _eating;
                 setTimeout(() => { if (_eating === was) _eating = 0; }, 0);   // and its dblclick
             }
-        }, true);
+        });
     });
     document.addEventListener('pointercancel', () => { _eating = 0; }, true);
 
@@ -482,7 +510,7 @@
         const btn = t.closest('[data-fcc-help]');
         if (!btn) return;
         e.preventDefault();
-        const el = btn.closest('[data-overlay-mount="1"]') || btn.closest('.modal');
+        const el = btn.closest('[data-overlay-mount="1"]') || btn.closest('.modal, .offcanvas, .swal2-popup');
         window.openHelp(btn.getAttribute('data-fcc-help'), { el, event: e });
     });
 
@@ -508,9 +536,10 @@
         if (!ov) return;
         const t = e.target;
         const tag = (t && t.tagName) || '';
-        // A field keeps its typing, a '?' included. A checkbox holds no text: a ? on
-        // it is a person's (it opened nothing, and the '?' waited in the scan buffer).
-        const typing = tag === 'TEXTAREA' || (tag === 'INPUT' && String(t.type).toLowerCase() !== 'checkbox')
+        // A field keeps its typing, a '?' included. A checkbox, a radio or a color box holds
+        // no text: a ? on it is a person's (it opened nothing, on the reason Low stock's
+        // Exclude opens on too, and the '?' waited in the scan buffer).
+        const typing = tag === 'TEXTAREA' || (tag === 'INPUT' && !['checkbox', 'radio', 'color'].includes(String(t.type).toLowerCase()))
             || !!(t && t.isContentEditable);
 
         // If a deferred help-open is pending and ANY printable char (other
@@ -634,7 +663,33 @@
     window.registerShortcut({
         id: 'force-loc-arrows', scope: 'Force Location',
         keys: ['↑', '↓'],
-        description: 'Navigate matching locations; Enter selects, Esc prompts before closing.'
+        description: 'Pick a place in the list. Then Tab to Force Move, and Enter. Esc asks before it closes.'
+    });
+    // Group 73: the pickers whose keys were on no list.
+    window.registerShortcut({
+        id: 'parent-picker-arrows', scope: 'Parent Picker',
+        keys: ['↑', '↓'],
+        description: 'Move through the places. Wraps at the ends.'
+    });
+    window.registerShortcut({
+        id: 'parent-picker-enter', scope: 'Parent Picker',
+        keys: ['Enter'],
+        description: 'Take the highlighted place as the parent, or press the button that has the keyboard.'
+    });
+    window.registerShortcut({
+        id: 'parent-picker-escape', scope: 'Parent Picker',
+        keys: ['Esc'],
+        description: 'Close the picker; the parent stays as it was.'
+    });
+    window.registerShortcut({
+        id: 'old-label-enter', scope: 'Old Label Picker',
+        keys: ['Enter'],
+        description: '✓ Use selected, or the button that has the keyboard.'
+    });
+    window.registerShortcut({
+        id: 'old-label-escape', scope: 'Old Label Picker',
+        keys: ['Esc'],
+        description: 'Cancel; the scan does nothing.'
     });
     window.registerShortcut({
         id: 'weigh-entry-arrows', scope: 'Weigh window',
@@ -644,7 +699,7 @@
     window.registerShortcut({
         id: 'weigh-entry-enter', scope: 'Weigh window',
         keys: ['Enter'],
-        description: 'Save the weight update.'
+        description: 'Press Save Update, or the button that has the keyboard.'
     });
     window.registerShortcut({
         id: 'weigh-entry-escape', scope: 'Weigh window',
@@ -772,7 +827,7 @@
     window.registerShortcut({
         id: 'scan-cmd-store', scope: 'Scan Commands',
         keys: ['CMD:STORE:<id>'],
-        description: '"Just store it" on the load question on screen (scan its own QR): the spool goes in the slot and the toolhead is left alone.'
+        description: '"Just store it" on the load question on screen (scan its own QR): the spool goes in the slot and the toolhead is left alone. On the question about a spool changed mid-print, "FCC had it wrong".'
     });
 
     // Group 40.3 — the load question ("Load #57 onto XL-1?"), asked when a box
@@ -792,6 +847,22 @@
         id: 'load-question-cancel', scope: 'Load / Store Question',
         keys: ['Esc'],
         description: 'Cancel: nothing moves, and the QR under Cancel does the same. The question holds off other scans until it is answered, and so does the shorter Continue Anyway question.'
+    });
+    // Group 72: the question about a spool changed on a toolhead in the middle of a print.
+    window.registerShortcut({
+        id: 'print-change-enter', scope: 'Mid-Print Change Question',
+        keys: ['Enter'],
+        description: 'The highlighted answer. The question opens on Not sure, which leaves the change for the print\'s review.'
+    });
+    window.registerShortcut({
+        id: 'print-change-move', scope: 'Mid-Print Change Question',
+        keys: ['←', '→', 'Tab'],
+        description: 'Move between the three answers.'
+    });
+    window.registerShortcut({
+        id: 'print-change-not-sure', scope: 'Mid-Print Change Question',
+        keys: ['Esc'],
+        description: 'Not sure: the print\'s review asks when the print ends, and the QR under Not sure does the same. The question holds off other scans until it is answered.'
     });
     window.registerShortcut({
         id: 'scan-cmd-slot', scope: 'Scan Commands',

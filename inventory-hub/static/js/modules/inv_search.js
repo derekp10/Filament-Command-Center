@@ -37,6 +37,10 @@ const SearchEngine = {
                 });
             }
 
+            if (window.fccGuardDropdowns) window.fccGuardDropdowns(document.getElementById('offcanvasSearch'), {
+                'global-search-material': 'Material', 'global-search-deployed': 'Deployed', 'global-search-sort': 'Sort',
+            });
+
             // Search Type Toggle. In select mode the panel's words follow the type
             // (Group 66.8: they said "spool" with Filaments checked).
             document.querySelectorAll('input[name="global-search-type"]').forEach(radio => {
@@ -184,12 +188,7 @@ const SearchEngine = {
                 if (this.offcanvas && el.classList.contains('show')) {
                     // Normal server refresh
                     // Only reload if we aren't showing an empty state
-                    const queryInput = document.getElementById('global-search-query');
-                    const colorInput = document.getElementById('global-search-color-hex');
-                    const matInput = document.getElementById('global-search-material');
-                    const mwInput = document.getElementById('global-search-min-weight');
-                    const mxwInput = document.getElementById('global-search-max-weight');
-                    if (queryInput.value || colorInput.value || matInput.value || mwInput.value || (mxwInput && mxwInput.value)) {
+                    if (this._hasSearch()) {
                         this.executeSearch(true); // pass true for silent search
                     }
                 }
@@ -213,12 +212,7 @@ const SearchEngine = {
         this.fetchMaterials();
 
         // Only clear the UI if there is truly no state being held
-        const queryInput = document.getElementById('global-search-query');
-        const colorInput = document.getElementById('global-search-color-hex');
-        const matInput = document.getElementById('global-search-material');
-        const mwInput = document.getElementById('global-search-min-weight');
-        const mxwInput = document.getElementById('global-search-max-weight');
-        const hasState = queryInput.value || colorInput.value || matInput.value || mwInput.value || (mxwInput && mxwInput.value);
+        const hasState = this._hasSearch();
 
         if (!hasState) {
             document.getElementById('global-search-in-stock').checked = true;
@@ -227,7 +221,7 @@ const SearchEngine = {
             resBox.innerHTML = `
                 <div class="text-center text-light mt-5">
                     <h1 class="opacity-25 mb-3">💬</h1>
-                    <p>Type to search your Spoolman inventory.</p>
+                    <p>Type to search your spools and filaments.</p>
                 </div>
             `;
         }
@@ -266,7 +260,12 @@ const SearchEngine = {
 
         this.offcanvas.show();
         // Auto-focus search box
-        setTimeout(() => document.getElementById('global-search-query').focus(), 400);
+        // Not when a window opened over the panel meanwhile (its help, ⚠️ Low stock): the keys are that one's.
+        setTimeout(() => {
+            const on = document.activeElement;
+            if (on && on.closest('#fcc-shortcuts-overlay, [data-overlay-mount="1"]')) return;
+            document.getElementById('global-search-query').focus();
+        }, 400);
     },
 
     // Select mode's words for the type checked: the caller's (`prompts`), else the
@@ -277,6 +276,15 @@ const SearchEngine = {
         const p = this.currentPrompts || {};
         if (kind === 'filament') return p.filament || 'Select a filament to insert it into the form.';
         return p.spool || 'Select a spool to insert it into the form.';
+    },
+
+    // Something is typed or picked. The on-a-toolhead filter and the sort search on their
+    // own too (Group 73: opened again with only one of them, the panel said Type to search…
+    // over a filter still picked, and a change in the inventory didn't refresh its list).
+    _hasSearch() {
+        return ['global-search-query', 'global-search-color-hex', 'global-search-material',
+            'global-search-min-weight', 'global-search-max-weight', 'global-search-deployed', 'global-search-sort']
+            .some((id) => { const n = document.getElementById(id); return !!(n && n.value); });
     },
 
     debounceTrigger() {
@@ -290,7 +298,8 @@ const SearchEngine = {
         // put the box back empty, and that search's late answer painted under the empty box.
         // Numbered here, before the empty box's own state, which is a search's answer too.
         const seq = this.searchSeq = (this.searchSeq || 0) + 1;
-        const query = document.getElementById('global-search-query').value.trim();
+        // A number written as FCC writes it, #42, finds it too (Group 73; the audit's Find does).
+        const query = document.getElementById('global-search-query').value.trim().replace(/(^|\s)#(?=\d)/g, '$1');
         const material = document.getElementById('global-search-material').value;
         const colorHex = document.getElementById('global-search-color-hex').value.trim();
         const minWeight = document.getElementById('global-search-min-weight').value;
@@ -310,16 +319,17 @@ const SearchEngine = {
 
         // If nothing is typed, don't execute a massive search, just show empty state
         if (!query && !material && !colorHex && !minWeight && !maxWeight && !deployed && !sort) {
+            this.lastResults = null;      // nothing on show that a change in the inventory could draw again
             resBox.innerHTML = `
                 <div class="text-center text-light mt-5">
                     <h1 class="opacity-25 mb-3">💬</h1>
-                    <p>Type to search your Spoolman inventory.</p>
+                    <p>Type to search your spools and filaments.</p>
                 </div>
             `;
             return;
         }
 
-        if (!silent) resBox.innerHTML = `<div class="text-center text-info mt-4"><div class="spinner-border mb-2"></div><br><small>Searching Network...</small></div>`;
+        if (!silent) resBox.innerHTML = `<div class="text-center text-info mt-4"><div class="spinner-border mb-2"></div><br><small>Searching…</small></div>`;
 
         try {
             const params = new URLSearchParams({
@@ -332,6 +342,8 @@ const SearchEngine = {
                 type: targetType,
                 deployed: deployed,
                 sort: sort,
+                // A search Spoolman didn't answer says so (Group 73: "No matching spools found.").
+                strict: '1',
             });
 
             const response = await fetch(`/api/search?${params.toString()}`);
@@ -342,6 +354,7 @@ const SearchEngine = {
             const esc = window.escHtml || ((s) => String(s == null ? '' : s)
                 .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'));
             if (!data.success) {
+                this.lastResults = null;  // the search before's: a weighing drew them under these words
                 resBox.innerHTML = `<div class="text-danger p-3">${esc(data.msg)}</div>`;
                 return;
             }
@@ -349,9 +362,8 @@ const SearchEngine = {
             this.renderResults(data.results);
         } catch (e) {
             if (seq !== this.searchSeq) return;
-            const esc = window.escHtml || ((s) => String(s == null ? '' : s)
-                .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'));
-            resBox.innerHTML = `<div class="text-danger p-3">Connection error: ${esc(e.message)}</div>`;
+            this.lastResults = null;
+            resBox.innerHTML = `<div class="text-danger p-3">FCC didn't answer, so it couldn't search. Try again in a moment.</div>`;
         }
     },
 
@@ -407,12 +419,10 @@ const SearchEngine = {
 
                 // Only redraw if options have structurally changed to prevent interrupting user state
                 if (JSON.stringify(currentOpts) !== JSON.stringify(newOpts)) {
-                    let opts = `<option value="">Any Mat</option>`;
-                    newOpts.forEach(m => {
-                        opts += `<option value="${m}">${m}</option>`;
-                    });
-
-                    select.innerHTML = opts;
+                    // Group 71.2: built as elements, never as HTML: a material is Spoolman's
+                    // free text, and a quote in one cut its option's value short, so the
+                    // search asked for a material nobody has.
+                    select.replaceChildren(new Option('Any Mat', ''), ...newOpts.map(m => new Option(m, m)));
                     // Retain previously selected value if it still exists
                     if (newOpts.includes(currentVal)) {
                         select.value = currentVal;

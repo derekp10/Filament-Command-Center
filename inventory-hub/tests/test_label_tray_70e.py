@@ -34,10 +34,10 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 import app as app_module  # noqa: E402
 import label_helper_files  # noqa: E402
 import label_jobs  # noqa: E402
+from own_desktop import APPS  # noqa: E402
 
 SOURCE = label_helper_files.FOLDER
 POWERSHELL = shutil.which("powershell") or shutil.which("powershell.exe")
-APPS = r"Software\FCC label helper tests"
 PC = os.environ.get("COMPUTERNAME", "")
 
 
@@ -237,11 +237,13 @@ $pump = [FccTray].GetField('pump', [Reflection.BindingFlags]'NonPublic, Static')
 [void]$pump.BeginInvoke([Action]{ 1 }); [void]$pump.BeginInvoke([Action]{ 1 })
 $out.trouble = @([FccTray]::Describe(); [IO.File]::ReadAllLines($log) | Where-Object { $_ -like '*met an error*' })
 [FccTray]::SaveIcon((Join-Path $Folder 'FCC label helper.ico'))
-[FccTray]::Link((Join-Path $Folder 'one.lnk'), $Folder, $true); [FccTray]::Link((Join-Path $Folder 'two.lnk'), $Folder, $false)
+[FccTray]::Link((Join-Path $Folder 'bare.lnk'), $Folder, $true)
+Copy-Item -LiteralPath (Join-Path $Source 'FCC label helper.cmd') -Destination $Folder
+[FccTray]::Link((Join-Path $Folder 'menu.lnk'), $Folder, $true); [FccTray]::Link((Join-Path $Folder 'login.lnk'), $Folder, $false)
 # Read back by Windows' own shell: the script host's reader (WScript.Shell) loses letters outside the PC's code page.
 $shown = (New-Object -ComObject Shell.Application).NameSpace($Folder)
-$out.links = @(foreach ($n in 'one.lnk', 'two.lnk') { $l = $shown.ParseName($n).GetLink; $ico = ''; [void]$l.GetIconLocation([ref]$ico)
-  , @($l.Path, $l.Arguments, $l.WorkingDirectory, $ico, $l.ShowCommand) })
+$out.links = @(foreach ($n in 'menu.lnk', 'login.lnk', 'bare.lnk') { $i = $shown.ParseName($n); $l = $i.GetLink; $ico = ''; [void]$l.GetIconLocation([ref]$ico)
+  , @($l.Path, $l.Arguments, $l.WorkingDirectory, $ico, $l.ShowCommand, [string]$i.ExtendedProperty('System.AppUserModel.ID')) })
 [FccTray]::Stop(); $out.gone = [FccTray]::ShowOther('Local\nobody', 200)
 [IO.File]::WriteAllText((Join-Path $Folder 'out.json'), ($out | ConvertTo-Json -Depth 5 -Compress))
 """
@@ -318,12 +320,28 @@ def test_quit_says_how_to_start_it_again_and_waits_for_a_print(tray):
 def test_starting_at_log_in_is_a_shortcut_in_the_startup_folder(tray):
     assert tray["start"] == [True, str(tray["root"] / "Startup" / "FCC label helper.lnk"), False]
     assert tray["switchedOff"] == [False, True], "off in Windows' own Settings is off here, and on again here is on there"
-    (one, two) = tray["links"]
-    assert one[0].lower().endswith(r"\system32\conhost.exe")
+    login = tray["links"][1]
     script = str(tray["folder"] / "fcc-label-helper.ps1")
-    assert one[1].endswith(f'-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{script}" -Tray -Show')
-    assert two[1].endswith("-Tray"), "at log-in: its icon alone"
-    assert one[2] == str(tray["folder"]) and one[3].startswith(str(tray["folder"] / "FCC label helper.ico")) and one[4] == 7
+    assert login[0].lower().endswith(r"\system32\conhost.exe")
+    assert login[1].endswith(f'-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{script}" -Tray'), "its icon alone"
+    assert login[2] == str(tray["folder"]) and login[3].startswith(str(tray["folder"] / "FCC label helper.ico")) and login[4] == 7
+
+
+def test_its_start_menu_entry_lends_its_name_to_no_other_program(tray):
+    """Windows gives the name and the icon of a Start menu entry to every program like the one it starts. The entry
+    started conhost, so Task Manager called each conhost on the PC "FCC label helper": 26 of them on Derek's, Docker's
+    and his editor's among them, where one was the helper's (2026-12-29)."""
+    menu, _, bare = tray["links"]
+    assert menu[0] == str(tray["folder"] / "FCC label helper.cmd") and menu[1] == "", "a file of the helper's own"
+    assert menu[2] == str(tray["folder"]) and menu[3].startswith(str(tray["folder"] / "FCC label helper.ico")) and menu[4] == 7
+    assert f'string AppId = "{menu[5]}"' in read("fcc-label-tray.cs") and menu[5], "the app the helper itself says it is"
+    # With no .cmd beside it (another program kept the set-up from putting it there), the entry opens the helper all the same.
+    assert bare[0].lower().endswith(r"\system32\conhost.exe")
+    assert bare[1].endswith(f'-File "{tray["folder"] / "fcc-label-helper.ps1"}" -Tray -Show')
+    # Windows' own two programs, by their full paths: by its name, one of the same name beside the file would start.
+    start = [w for w in read("FCC label helper.cmd").splitlines() if w.startswith("start ")]
+    assert len(start) == 1 and start[0].split('"')[3::2][:2] == [r"%SystemRoot%\System32\conhost.exe",
+                                                                r"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"], start
 
 
 def test_an_error_in_its_window_goes_to_its_log_once_and_it_runs_on(tray):
@@ -446,7 +464,7 @@ def test_the_line_sets_a_pc_up_updates_it_and_takes_it_off_again(place, fcc):
         "Starting it now.",
         "Done: its window is open, and its label icon is by the clock. If you don't see the icon, press the ^ there and drag it "
         "beside the clock."]
-    assert sorted(os.listdir(place.folder)) == ["FCC label helper.ico", "fcc-label-helper.json", "fcc-label-helper.ps1",
+    assert sorted(os.listdir(place.folder)) == ["FCC label helper.cmd", "FCC label helper.ico", "fcc-label-helper.json", "fcc-label-helper.ps1",
                                                 "fcc-label-helper.version", "fcc-label-setup.ps1", "fcc-label-tray.cs", "helper.log"]
     assert place.settings() == {"fcc_url": fcc.url, "token": _row()["token"], "label_printer": printer["id"],
                                 "label_printer_name": "Computer room", "send": "commands"}
@@ -675,6 +693,31 @@ def test_started_twice_it_shows_the_one_that_runs_and_quit_ends_it(alone):
 
 def alone_url(place):
     return json.loads((place.folder / "fcc-label-helper.json").read_text(encoding="utf-8"))["fcc_url"]
+
+
+def test_its_start_menu_entry_starts_it_with_its_window(place, fcc):
+    """Quit, or ended in Task Manager, it is started again from there: "making sure I can find and start it again"."""
+    label_jobs.add_printer("Computer room")
+    code, said = place.ps("-Command", f"irm {fcc.url}/label-helper/computer-room | iex")
+    assert code == 0, said
+    for pid in place.running():
+        subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
+    _until(lambda: not place.running())
+    entry = place.root / "Start menu" / "FCC label helper.lnk"
+    assert _opens(place, entry) == str(place.folder / "FCC label helper.cmd")
+    place.ps("-Command", "Start-Process -FilePath ([Environment]::GetEnvironmentVariable('FCC_LABEL_HELPER_ROOT') + '\\Start menu\\FCC label helper.lnk')")
+    (words,) = _until(place.running).values()
+    assert words.endswith(f'-File "{place.folder}\\fcc-label-helper.ps1" -Tray -Show')
+    _until(lambda: sum(l.startswith("Started. ") for l in place.log()) == 2)
+    assert _described(place)["window"] == "open"
+
+
+def _opens(place, link):
+    """What a shortcut opens, read by Windows' own shell."""
+    code, out = place.ps("-Command", "[Console]::OutputEncoding = [Text.Encoding]::UTF8; $f = $env:FCC_LABEL_HELPER_ROOT + '\\" + link.parent.name
+                         + "'; (New-Object -ComObject Shell.Application).NameSpace($f).ParseName('" + link.name + "').GetLink.Path")
+    assert code == 0
+    return out.strip()
 
 
 def test_a_helper_fcc_no_longer_takes_says_what_to_do(alone):

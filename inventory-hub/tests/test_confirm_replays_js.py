@@ -106,6 +106,8 @@ def test_a_return_replay_sends_every_head_confirmed_so_far(tmp_path):
 let returns = 0;
 window.__respond = (url, method, body) => {
   if (url.startsWith('/api/printer_state/')) return printing('XL Test');
+  // The grid reads the printers' toolheads again each time it opens (2026-12-27).
+  if (url === '/api/printer_map') return { body: { printers: state.printerMap } };
   if (url.startsWith('/api/machine/')) return { status: 404, body: { toolheads: {} } };
   if (url.startsWith('/api/get_contents?id=XL-1')) return { body: [] };
   if (url.startsWith('/api/get_contents?id=XL-2'))

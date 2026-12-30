@@ -694,7 +694,7 @@ def api_label_set_kind_set():
                             "WARNING", "ffaa00")
         return jsonify({"success": False, "error": "not_saved",
                         "msg": f"Couldn't save the default for {what}: FCC couldn't write its settings file. "
-                               f"Try again in a moment."}), 500
+                               f"Try again in a moment; if it fails again, the Activity Log says why."}), 500
     how = "now print by default (×1)" if body.get('choice') == 'print' else "are now left out by default (×0)"
     state.add_log_entry(f"🏷️ Location label defaults: {state.esc(what)} {how}.")
     try:

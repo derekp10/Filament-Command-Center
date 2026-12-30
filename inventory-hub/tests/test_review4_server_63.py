@@ -117,7 +117,7 @@ def test_a_location_only_save_keeps_the_box_another_spool_runs_from(client, to):
     assert body["success"] is True, body
     assert sm.spools[57]["location"] == to and sm.spools[57]["archived"] is True, sm.spools[57]
     assert store.bound("PM-DB-2") == "XL-1", store.row("PM-DB-2")
-    assert not any("Force Unassigned" in m for m in _log_text()), _log_text()
+    assert not any("was moved to Unassigned" in m for m in _log_text()), _log_text()
 
 
 # ---- its older note ---------------------------------------------------------------------------------------
