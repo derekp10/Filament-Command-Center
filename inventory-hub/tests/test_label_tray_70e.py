@@ -303,7 +303,7 @@ def test_its_menu_leads_with_the_printer_and_how_it_stands(tray):
     assert ready["menu"] == ["Computer room & den label printer", "Ready. No labels to print.", "Open FCC", "What it has been doing\u2026",
                              "Start when I log in", "Remove it from this PC\u2026", "Quit\u2026"]
     assert printing["menu"][1:3] == ["Printing: label 1 of 2", "Update it: FCC has a newer one"]
-    assert printing["tip"] == "FCC label helper: Printing" and printing["update"] == "yes"
+    assert printing["tip"] == "FCC label helper (update ready): Printing" and printing["update"] == "yes"
 
 
 def test_quit_says_how_to_start_it_again_and_waits_for_a_print(tray):
@@ -355,6 +355,80 @@ def test_its_icon_file_holds_every_size_windows_shows(tray):
     from PIL import Image
     ico = Image.open(tray["folder"] / "FCC label helper.ico")
     assert sorted(ico.info["sizes"]) == [(n, n) for n in (16, 20, 24, 32, 48, 64, 256)]
+
+
+# --- its icon when FCC has a newer helper (Derek, 2026-12-29: "the user isn't aware of an update, unless they
+#     right click or open the window") ----------------------------------------------------------------------
+
+NEWER_PS = r"""
+param([string]$Source, [string]$Folder)
+$ErrorActionPreference = 'Stop'
+Add-Type -Path (Join-Path $Source 'fcc-label-tray.cs') -ReferencedAssemblies System.Windows.Forms, System.Drawing
+[FccTray]::Start($Folder, 'http://fcc.example:8000', [FccTray]::SignalFor('commands', '', ''), $false)
+$out = [ordered]@{}
+foreach ($newer in $false, $true, $false) { foreach ($s in @('ready', 'Ready'), @('off', 'The label printer is off'), @('print', 'Printing'), @('look', 'The label printer needs a look')) {
+  [FccTray]::Update($newer); [FccTray]::Stand($s[0], $s[1], ''); $out["$($s[0]) $newer"] = [FccTray]::Describe() } }
+foreach ($px in 16, 20, 24, 32) { foreach ($m in 'ready', 'off', 'print', 'look') { foreach ($newer in $false, $true) {
+  $b = [FccTray]::Tag($px, $m, $newer); $b.Save((Join-Path $Folder "$px $m $newer.png"), [System.Drawing.Imaging.ImageFormat]::Png); $b.Dispose() } } }
+[FccTray]::Update($true); [FccTray]::Stand('off', 'The label printer is off', ''); [void][FccTray]::QuitOther($PID); [void][FccTray]::Wait(5000)
+$out['stopping'] = [FccTray]::Describe()
+[FccTray]::Stop()
+[IO.File]::WriteAllText((Join-Path $Folder 'newer.json'), ($out | ConvertTo-Json -Compress))
+"""
+
+
+@pytest.fixture(scope="module", params=["set up", "by hand"])
+def newer(request, tmp_path_factory):
+    """What the icon says in each mood, with and without a newer helper in FCC: {"off True": {"mark": ..., "tip": ...}}."""
+    if not POWERSHELL:
+        pytest.skip("Windows PowerShell isn't on this machine")
+    root = _a_persons_folder(tmp_path_factory.mktemp("newer"))
+    folder = root / "FCC label helper"
+    folder.mkdir()
+    if request.param == "set up":
+        (folder / "fcc-label-helper.version").write_text("aaa")
+    (root / "newer.ps1").write_text(NEWER_PS, encoding="ascii")
+    r = subprocess.run([POWERSHELL, "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", str(root / "newer.ps1"),
+                        "-Source", SOURCE, "-Folder", str(folder)], capture_output=True, text=True, timeout=90, encoding="utf-8",
+                       errors="replace", env={**os.environ, "FCC_LABEL_HELPER_UNSEEN": "1", "FCC_LABEL_HELPER_ROOT": str(root)})
+    assert r.returncode == 0 and not r.stderr.strip(), r.stderr
+    said = json.loads((folder / "newer.json").read_text(encoding="utf-8"))
+    return {"how": request.param, "folder": folder, **{k: _said(v) for k, v in said.items()}}
+
+
+def test_its_icon_says_when_fcc_has_a_newer_helper(newer):
+    """A mark on the icon and words in its hover text: until 2026-12-29 only its menu and its window said so. What it
+    does now and what it needs from a person keep their own marks, and come first."""
+    ours = newer["how"] == "set up"            # a copy put there by hand is one FCC can't replace: it never says so
+    assert {k: v["mark"] for k, v in newer.items() if isinstance(v, dict)} == {
+        "ready False": "", "off False": "", "print False": "print", "look False": "look",
+        "ready True": "newer" if ours else "", "off True": "newer" if ours else "", "print True": "print", "look True": "look", "stopping": ""}
+    said = " (update ready)" if ours else ""
+    assert newer["off True"]["tip"] == f"FCC label helper{said}: The label printer is off"
+    assert newer["look True"]["tip"] == f"FCC label helper{said}: The label printer needs a look", "its longest words, whole"
+    assert newer["off False"]["tip"] == "FCC label helper: The label printer is off"
+    assert newer["stopping"]["tip"] == "FCC label helper: Stopping", "it stops for that update, most likely"
+    assert [any(m.startswith("Update it") for m in newer[k]["menu"]) for k in ("off True", "off False")] == [ours, False]
+
+
+def test_the_mark_of_a_newer_helper_can_be_seen_at_every_size(newer):
+    from PIL import Image
+
+    def picture(*name):
+        return Image.open(newer["folder"] / (" ".join(map(str, name)) + ".png")).convert("RGBA")
+
+    for px in (16, 20, 24, 32):
+        for mood in ("print", "look"):
+            assert picture(px, mood, True).tobytes() == picture(px, mood, False).tobytes(), "those two marks stand alone"
+        for mood in ("ready", "off"):
+            plain, marked = picture(px, mood, False), picture(px, mood, True)
+            green = [c for _, c in sorted(((n, c) for n, c in marked.getcolors(px * px) if c[3] == 255 and c[1] > c[0] + 60 and c[1] > c[2] + 60),
+                                          reverse=True)]
+            assert green and not [c for _, c in plain.getcolors(px * px) if c[3] and c[1] > c[0] + 60 and c[1] > c[2] + 60]
+            of_it = sum(n for n, c in marked.getcolors(px * px) if c == green[0])
+            assert of_it >= px * px * 0.08, (px, mood, of_it)
+            # On the dark taskbar, on the light one's dark edge around it, and on the tag it covers a part of.
+            assert _ratio(green[0][:3], (32, 32, 32)) >= 4.5 and _ratio(green[0][:3], (20, 20, 20)) >= 4.5
 
 
 # --- the helper and its set-up, whole ------------------------------------------------------------------
@@ -492,6 +566,8 @@ def test_the_line_sets_a_pc_up_updates_it_and_takes_it_off_again(place, fcc):
     with open(fcc.served / "fcc-label-tray.cs", "ab") as f:
         f.write(b"// newer\r\n")
     _until(lambda: "FCC has a newer label helper: right-click the icon, then Update it." in place.log())
+    assert _described(place)["mark"] == "newer", "its icon says so by itself"
+    os.remove(place.folder / "described.txt")
     os.remove(place.root / "Startup" / "FCC label helper.lnk")            # a person took Start when I log in off
     code, _ = place.script(place.folder / "fcc-label-setup.ps1", "-Update")
     assert code == 0 and place.settings() == before
@@ -502,6 +578,8 @@ def test_the_line_sets_a_pc_up_updates_it_and_takes_it_off_again(place, fcc):
     log = place.log()
     assert log.index("Updated: FCC's newer label helper is in its place.") > log.index("Stopped.")
     _until(lambda: _row()["files"] == label_helper_files.version())
+    assert _described(place)["mark"] == "", "the newer one is in its place"
+    os.remove(place.folder / "described.txt")
 
     # Remove it from this PC asks first, opening on Keep it.
     code, _ = place.script(place.folder / "fcc-label-setup.ps1", "-Remove")

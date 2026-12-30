@@ -52,8 +52,8 @@ when it is running already, so you never have to hunt for the icon.
 
 ## Later on
 
-- **FCC has a newer helper:** the icon's menu and window offer **Update it**. Nothing updates by
-  itself. An older helper goes on printing.
+- **FCC has a newer helper:** the icon gets a green arrow, and its menu and window offer **Update
+  it**. Nothing updates by itself. An older helper goes on printing.
 - **The label printer moves to another PC:** in FCC's Settings, press **Set up its PC…** beside it,
   and follow the same steps on the new PC. The helper on the old one stops printing for it and says
   so; right-click its icon there and choose **Remove it from this PC…**.
