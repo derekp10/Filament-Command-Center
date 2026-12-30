@@ -1645,7 +1645,7 @@ def _spool_value_words(key, v, extra, exact=False):
     if isinstance(v, (int, float)):
         text = str(v).removesuffix('.0') if exact else f"{v:.2f}".rstrip('0').rstrip('.')
         return f"{text} g" if key == 'spool_weight' and not extra else text
-    s = " ".join(str(v).split())
+    s = " ".join(str(v).split()) or "(blank)"   # only spaces
     return s if len(s) <= 60 else s[:57] + "…"
 
 

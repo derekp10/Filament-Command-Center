@@ -161,6 +161,7 @@ def test_a_lost_answer_names_the_spool_the_same(logs):
     ({"comment": "x" * 70 + "a"}, {"comment": "x" * 70 + "b"}, "Comment: changed"),
     ({"comment": "a b"}, {"comment": "a\nb"}, "Comment: changed"),
     ({"comment": "old"}, {"comment": "one\r\ntwo\n\nthree"}, "Comment: old → one two three"),
+    ({"comment": "old"}, {"comment": "  "}, "Comment: old → (blank)"),
 ])
 def test_a_change_never_reads_as_none(logs, stored, sent, said):
     _save(_fake(**stored), sent)
