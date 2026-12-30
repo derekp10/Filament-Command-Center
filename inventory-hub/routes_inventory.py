@@ -257,30 +257,28 @@ def _esc_log(v):
 
 
 def _unwrapped(v):
-    """An extra as the text or list it holds: Spoolman's and the page's wire form is JSON
-    (one layer is read; a number or a yes/no stays as written)."""
+    """An extra as the text it holds: Spoolman's and the page's wire form is JSON (one
+    layer is read; a number or a yes/no stays as written)."""
     if isinstance(v, str):
         try:
             held = json.loads(v)
         except ValueError:
             return v
-        if isinstance(held, (str, list)):
+        if isinstance(held, str):
             return held
     return v
 
 
 def _same_value(old, new):
-    """Whether two values that aren't blank say the same: 123.0 and 123, "225" and 225,
-    a CR LF and a LF."""
+    """Whether two values that aren't blank say the same: 123.0 and 123, a stored 1.5 and a
+    box's "1.50", a CR LF and a LF."""
     if isinstance(old, str) and isinstance(new, str):
         return old.replace('\r\n', '\n') == new.replace('\r\n', '\n')
-    try:
-        if isinstance(old, str):
-            old = json.loads(old)
-        elif isinstance(new, str):
+    if isinstance(new, str):   # a number field's box
+        try:
             new = json.loads(new)
-    except ValueError:
-        return False
+        except ValueError:
+            return False
     return old == new
 
 
@@ -313,7 +311,7 @@ def _format_vendor_edit_log(vid, before, data, uncleared=()):
                     cleared = '(not cleared)' if ek in uncleared else '(cleared)'
                     if unread:
                         parts.append(f"extra.{ek} → {cleared}")
-                    elif not was_blank or ek in uncleared:
+                    elif not was_blank:
                         parts.append(f"extra.{ek}: {_shown(old, was_blank)} → {cleared}")
                     continue
                 now_blank = spoolman_api._extra_is_blank(ev)
@@ -330,7 +328,7 @@ def _format_vendor_edit_log(vid, before, data, uncleared=()):
         elif not (was_blank and now_blank) and (was_blank or now_blank or not _same_value(old, value)):
             parts.append(f"{key}: {_shown(old, was_blank)} → {_shown(value, now_blank)}")
     if not parts:
-        return f"✏️ Vendor #{vid} edited (no fields)"
+        return f"✏️ Vendor #{vid} saved" + (" (before not read)" if unread else ", nothing changed")
     if unread:
         return f"✏️ Vendor #{vid} edited (before not read) — " + " · ".join(parts)
     return f"✏️ Vendor #{vid} edited — " + " · ".join(parts)
@@ -1634,9 +1632,9 @@ _SPOOL_FIELD_WORDS = {'spool_weight': 'Empty spool weight', 'price': 'Price', 'c
                       'lot_nr': 'Lot number', 'first_used': 'First used', 'last_used': 'Last used'}
 
 
-def _spool_value_words(key, v, extra):
-    """A spool field's value as its edit line shows it, cut to 60 characters (not escaped:
-    the line is, at the log call)."""
+def _spool_value_words(key, v, extra, exact=False):
+    """A spool field's value as its edit line shows it: on one line, cut to 60 characters
+    (not escaped: the line is, at the log call). `exact`: a number unrounded."""
     if extra:
         v = _unwrapped(v)
         if (spoolman_api._FCC_EXTRA_FIELD_TYPES['spool'].get(key) == 'boolean'
@@ -1645,11 +1643,9 @@ def _spool_value_words(key, v, extra):
     if isinstance(v, bool):
         return 'Yes' if v else 'No'
     if isinstance(v, (int, float)):
-        text = f"{v:.2f}".rstrip('0').rstrip('.')
+        text = str(v).removesuffix('.0') if exact else f"{v:.2f}".rstrip('0').rstrip('.')
         return f"{text} g" if key == 'spool_weight' and not extra else text
-    if isinstance(v, list):
-        v = ", ".join(str(x) for x in v)
-    s = str(v)
+    s = " ".join(str(v).split())
     return s if len(s) <= 60 else s[:57] + "…"
 
 
@@ -1685,7 +1681,10 @@ def _spool_edit_changes(before, asked, uncleared=()):
                     continue
             elif _same_value(_unwrapped(old) if extra else old, _unwrapped(new) if extra else new):
                 continue
-        parts.append(f"{label}: {old_words} → {new_words}")
+        if old_words == new_words and not was_blank:
+            # Alike only as shown (rounded, cut, a line break): in full, else just that it changed.
+            old_words, new_words = (_spool_value_words(key, v, extra, exact=True) for v in (old, new))
+        parts.append(f"{label}: changed" if old_words == new_words else f"{label}: {old_words} → {new_words}")
     return parts
 
 
@@ -1697,12 +1696,25 @@ def _log_spool_edit(spool_id, before, after, asked):
         parts = _spool_edit_changes(before, asked, uncleared)
         if not parts:
             return
-        ref = spoolman_api.spool_ref(after if _is_spool_record(after, spool_id) else before)
+        # Named from `before`: a write's answer keeps its extras as JSON text.
+        ref = spoolman_api.spool_ref(before)
         state.add_log_entry(
             f"✏️ {state.esc(ref.get('display') or f'#{spool_id}')} edited — {state.esc(' · '.join(parts))}",
             "INFO", ref.get('color') or None)
     except Exception as e:
         state.logger.warning(f"Edit Spool log line for #{spool_id} skipped: {e}")
+
+
+def _log_spool_unsure(spool_id, before, why):
+    """An Edit Spool write whose answer was lost: said once, since the next Save finds no
+    change to name. `why`: in words (refusal_words), never the raw error."""
+    try:
+        ref = spoolman_api.spool_ref(before)
+        state.add_log_entry(
+            f"⚠️ {state.esc(ref.get('display') or f'#{spool_id}')}: FCC couldn't tell whether its changes "
+            f"saved: {state.esc(why)}", "WARNING", ref.get('color') or None)
+    except Exception as e:
+        state.logger.warning(f"Edit Spool warning line for #{spool_id} skipped: {e}")
 
 
 def _is_spool_record(rec, spool_id):
@@ -2018,6 +2030,7 @@ def api_edit_spool_wizard():
                                 else "Spoolman's answer couldn't be read.").rstrip()
                         if not said.endswith(('.', '!', '?')):
                             said += '.'
+                        _log_spool_unsure(spool_id, original_spool, said)
                         failed["msg"] = (f"FCC couldn't tell whether Spool #{spool_id}'s changes saved: {said} "
                                          f"Save again to send them again.")
                     if new_location is not None:

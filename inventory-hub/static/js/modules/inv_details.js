@@ -4897,7 +4897,6 @@ window.openVendorEditModal = (vendorId) => {
     _vendorEditHeldOn = null;
     _vendorEditHeld = false;
     _vendorDroppedWord = null;
-    _vendorEditSiteSent = false;
     document.getElementById('vendoredit-name').value = '';
     document.getElementById('vendoredit-website').value = '';
     document.getElementById('vendoredit-empty-weight').value = '';

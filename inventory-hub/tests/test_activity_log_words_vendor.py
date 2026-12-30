@@ -47,7 +47,7 @@ def _sent(**over):
     ({"id": 5, "name": "Acme", "extra": {"website": '""'}}, _sent(extra={"website": ""})),
 ])
 def test_an_untouched_save_names_nothing(before, data):
-    assert _line(before, data) == "✏️ Vendor #5 edited (no fields)"
+    assert _line(before, data) == "✏️ Vendor #5 saved, nothing changed"
 
 
 def test_real_changes_keep_their_wording_and_a_stored_blank_reads_empty():
@@ -83,7 +83,18 @@ def test_the_route_logs_no_change_for_an_untouched_save(monkeypatch):
         res = app_module.app.test_client().patch("/api/vendors/3", json={"data": copy.deepcopy(
             _sent(empty_spool_weight=123))}).get_json()
     assert res["success"] is True, res
-    assert logs == ["✏️ Vendor #3 edited (no fields)"]
+    assert logs == ["✏️ Vendor #3 saved, nothing changed"]
+
+
+def test_before_not_read_names_what_was_typed_and_what_stayed():
+    typed = {"extra": {"website": '"https://acme.example"'}}
+    assert _line({}, typed) == '✏️ Vendor #5 edited (before not read) — extra.website → "https://acme.example"'
+    kept = _line({}, {"extra": {"website": SENTINEL}}, uncleared=("website",))
+    assert kept.endswith("extra.website → (not cleared)")
+
+
+def test_before_not_read_with_nothing_to_name_claims_nothing():
+    assert _line({}, {"extra": {}}) == "✏️ Vendor #5 saved (before not read)"
 
 
 # --- the page's Save ---------------------------------------------------------
@@ -162,6 +173,18 @@ def test_a_fresh_open_forgets_the_earlier_save(ed):
     _site(ed, "https://acme.example")
     _save(ed, "__reject__")
     _open(ed)
+    assert "extra" not in _save(ed)
+
+
+def test_a_refill_forgets_the_earlier_save(ed):
+    """The box typed, unanswered, emptied again, then the open editor filled anew."""
+    _open(ed)
+    _site(ed, "https://acme.example")
+    _save(ed, "__reject__")
+    _site(ed, "")
+    ed.evaluate("(v) => document.dispatchEvent(new CustomEvent('vendor:updated', "
+                "{ detail: { id: '3', vendor: v } }))", dict(ACME, name="Acme Two"))
+    assert ed.locator("#vendoredit-name").input_value() == "Acme Two"
     assert "extra" not in _save(ed)
 
 
