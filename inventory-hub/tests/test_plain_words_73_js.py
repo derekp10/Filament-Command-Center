@@ -223,6 +223,9 @@ def test_a_refused_list_entry_is_named_once(dash):
     ("lost", f"{LOST}, so the page can't tell whether the tag \"Silky\" is on Spoolman's list now. "
              "Nothing else was saved. Take its chip away, or Save again."),
     ("refused", "“Silky” wasn't added to Filament Attributes: FCC couldn't reach Spoolman. "
+                "Nothing was saved: take its chip away, or Save again."),
+    # Spoolman's list of fields unread: its words name no tag.
+    ("unnamed", "The tag \"Silky\" wasn't added: Spoolman's field list answered HTTP 503, so no choice was added. "
                 "Nothing was saved: take its chip away, or Save again.")])
 def test_a_new_tag_that_didnt_go_in_stops_the_save_and_is_named_once(dash, how, want):
     """RED: Couldn't add the tag "Silky" to Spoolman's list (“Silky” wasn't added to Filament Attributes: …), so …"""
@@ -230,7 +233,7 @@ def test_a_new_tag_that_didnt_go_in_stops_the_save_and_is_named_once(dash, how, 
     if how == "lost":
         _breaks(page, "/api/external/fields/add_choice", how)
     else:
-        page.evaluate(SAYS, ["/api/external/fields/add_choice", 200, {"success": False, "msg": want.split(" Nothing")[0]}])
+        page.evaluate(SAYS, ["/api/external/fields/add_choice", 200, {"success": False, "msg": want.split(" Nothing")[0].removeprefix('The tag "Silky" wasn\'t added: ')}])
     ok = page.evaluate("""async () => {
         wizardState.extraFields = { filament: [{ key: 'filament_attributes', name: 'Filament Attributes', choices: ['Matte'] }], spool: [] };
         const box = document.getElementById('chip-container-fil-filament_attributes') || Object.assign(document.createElement('div'),
@@ -410,7 +413,7 @@ def test_its_own_list_of_places_unread_isnt_spoolman_not_answering(loose):  # no
 INSIDE = ["scan CMD:", "or CMD:C", "DB Update Failed", "Invalid attribute", "6-digit hex", "Value clamped", "(clamped to", "empty_tare",
           "used_weight.'", "Diff helper", "schema migration is", "— network error", "(network)",
           "via override'", "Command not allowed", "Frontend Error", "Failed to fetch clone", "Failed to fetch filament",
-          "Failed to fetch spool", "Failed to connect", "Catch Exception", '"Err: ', "Data Missing!", "Connection/Data", "`Add failed", "`Error: ${", "live toolhead'", "in a toolhead slot'", "own descendant (", "Force Unassigned"]
+          "Failed to fetch spool", "Failed to connect", "Catch Exception", '"Err: ', "Data Missing!", "Connection/Data", "choice is required", "choice too long", "`Add failed", "`Error: ${", "live toolhead'", "in a toolhead slot'", "own descendant (", "Force Unassigned"]
 
 
 def test_no_message_talks_like_a_developer_again():

@@ -4168,14 +4168,14 @@ def update_extra_field_choices(entity_type, key, new_choices):
     leaves one WARNING Activity Log line naming the choice and the field: the page's
     tag pickers fire these and drop the answers, so a refusal left no trace at all)."""
     sm_url, _ = config_loader.get_api_urls()
-    field = key
+    field = _FCC_EXTRA_FIELD_LABELS.get(entity_type, {}).get(key, key)      # Spoolman's own name, once it is read
     try:
         r = requests.get(f"{sm_url}/api/v1/field/{entity_type}", timeout=5)
         if r.ok:
             fields = r.json()
             target = next((f for f in fields if f['key'] == key), None)
             if target and 'choices' in target:
-                field = target.get('name') or key
+                field = target.get('name') or field
                 updated_choices = list(set(target['choices'] + new_choices))
                 updated_choices.sort()
 
@@ -4188,12 +4188,12 @@ def update_extra_field_choices(entity_type, key, new_choices):
                     return {"success": True, "msg": "Choices updated"}
                 return _choice_refused(new_choices, field,
                                        f"HTTP {post_r.status_code}: {_answer_text(post_r)}")
-            return _choice_refused(new_choices, key, f"Spoolman's {entity_type} fields have no {key} that "
-                                   f"takes choices", f"Spoolman has no {key} field that takes choices, "
+            return _choice_refused(new_choices, field, f"Spoolman's {entity_type} fields have no {key} that "
+                                   f"takes choices", f"Spoolman has no {field} field that takes choices, "
                                    f"so no choice was added.")
         # Group 53.2: a refused field-list read used to fall through to None,
         # which neither add_choice route can read (one answered 500, one `null`).
-        return _choice_refused(new_choices, key, f"the field list answered HTTP {r.status_code}: "
+        return _choice_refused(new_choices, field, f"the field list answered HTTP {r.status_code}: "
                                f"{_answer_text(r)}",
                                f"Spoolman's field list answered HTTP {r.status_code}, so no choice was added.")
     except Exception as e:

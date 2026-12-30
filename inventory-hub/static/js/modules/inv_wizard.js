@@ -4916,9 +4916,11 @@ window.wizardCommitSuggestedChoices = async (fPayload) => {
     return _wizCommitProfileChoice(fPayload);
 };
 
-// A refused one's own words name it and its list already, and end as a sentence here.
-const _wizAddRefused = (e, then) => {
-    const said = String(e.message || '').trim();
+// A refused one's own words name it and its list, or, with Spoolman's field list unread, neither: then
+// it is named here. They end as a sentence.
+const _wizAddRefused = (e, what, name, then) => {
+    let said = String(e.message || '').trim();
+    if (!said.includes(name)) said = `The ${what} "${name}" wasn't added: ${said}`;
     return `${said}${/[.!?…]$/.test(said) ? '' : '.'} Nothing was saved: ${then}`;
 };
 
@@ -4948,7 +4950,7 @@ const _wizCommitNewTags = async (fPayload) => {
                 if (!r.ok || !d || d.success === false) throw Object.assign(new Error((d && (d.msg || d.error)) || `Spoolman refused the tag "${v}"`), { refused: true });
                 if (field && Array.isArray(field.choices) && !field.choices.includes(v)) field.choices.push(v);
             } catch (e) {
-                const msg = e && e.refused ? _wizAddRefused(e, 'take its chip away, or Save again.')
+                const msg = e && e.refused ? _wizAddRefused(e, 'tag', v, 'take its chip away, or Save again.')
                     : window.fccNoAnswer(`the tag "${v}" is on Spoolman's list now`, 'Nothing else was saved. Take its chip away, or Save again.', e);
                 if (typeof showToast === 'function') showToast(`❌ ${msg}`, 'error', 7000);
                 const status = document.getElementById('wiz-status-msg');
@@ -4989,7 +4991,7 @@ const _wizCommitProfileChoice = async (fPayload) => {
         if (s && s.value === sent) s.isNew = false;
         return true;
     } catch (e) {
-        const msg = e && e.refused ? _wizAddRefused(e, 'pick a profile from the list, or Save again.')
+        const msg = e && e.refused ? _wizAddRefused(e, 'slicer profile', sent, 'pick a profile from the list, or Save again.')
             : window.fccNoAnswer(`the slicer profile "${sent}" is on Spoolman's list now`, 'Nothing else was saved. Pick a profile from the list, or Save again.', e);
         if (typeof showToast === 'function') showToast(`❌ ${msg}`, 'error', 7000);
         const status = document.getElementById('wiz-status-msg');

@@ -341,7 +341,7 @@ def test_reject_descendant_cycle(api_base_url, require_server):
             "LocationID": parent, "Name": "t", "Type": "Cart", "Max Spools": "0",
             "parent_id": child}}, timeout=10)
         assert r.status_code == 400
-        assert "cycle" in str(r.json().get("error", "")).lower()
+        assert r.json().get("error") == "That place is inside this one, so it can't be its parent."
         # unchanged
         assert _all(api_base_url)[parent]["parent_id"] == room
     finally:

@@ -479,9 +479,9 @@ def api_filament_attributes_add_choice():
     payload = request.get_json(silent=True) or {}
     choice = str(payload.get('choice', '')).strip()
     if not choice:
-        return jsonify({"success": False, "msg": "choice is required"}), 400
+        return jsonify({"success": False, "msg": "Name the tag first."}), 400
     if len(choice) > 80:
-        return jsonify({"success": False, "msg": "choice too long (max 80 chars)"}), 400
+        return jsonify({"success": False, "msg": "That tag is too long: 80 characters at most."}), 400
     res = spoolman_api.update_extra_field_choices('filament', 'filament_attributes', [choice])
     if res.get('success'):
         # Adding a name is the unambiguous statement "I want that tag back", so
@@ -634,9 +634,9 @@ def api_filament_attributes_remove_choice():
     force = bool(payload.get('force'))
     purge = bool(payload.get('purge'))
     if not choice:
-        return jsonify({"success": False, "msg": "choice is required"}), 400
+        return jsonify({"success": False, "msg": "Name the tag first."}), 400
     if len(choice) > 80:
-        return jsonify({"success": False, "msg": "choice too long (max 80 chars)"}), 400
+        return jsonify({"success": False, "msg": "That tag is too long: 80 characters at most."}), 400
 
     sm_url, _ = config_loader.get_api_urls()
     # Pull current field def + filaments.
@@ -893,7 +893,7 @@ def api_filament_attributes_unhide_choice():
     payload = request.get_json(silent=True) or {}
     choice = str(payload.get('choice', '')).strip()
     if not choice:
-        return jsonify({"success": False, "msg": "choice is required"}), 400
+        return jsonify({"success": False, "msg": "Name the tag first."}), 400
     hidden = attr_migration.unhide_choice(choice)
     state.add_log_entry(
         f"🏷️ Filament Attributes: un-hid choice {state.esc(choice)!r}.", "INFO", "00ccff"

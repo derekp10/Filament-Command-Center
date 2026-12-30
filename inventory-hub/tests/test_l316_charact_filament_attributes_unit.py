@@ -372,7 +372,7 @@ def test_add_choice_requires_choice(client):
     """Blank / missing choice -> 400 with the exact msg."""
     r = client.post("/api/filament_attributes/add_choice", json={"choice": "  "})
     assert r.status_code == 400
-    assert r.get_json() == {"success": False, "msg": "choice is required"}
+    assert r.get_json() == {"success": False, "msg": "Name the tag first."}
 
 
 def test_add_choice_rejects_over_80_chars(client):
@@ -380,7 +380,7 @@ def test_add_choice_rejects_over_80_chars(client):
                     json={"choice": "x" * 81})
     assert r.status_code == 400
     assert r.get_json() == {"success": False,
-                            "msg": "choice too long (max 80 chars)"}
+                            "msg": "That tag is too long: 80 characters at most."}
 
 
 def test_add_choice_delegates_and_passes_through(client, monkeypatch):
@@ -445,7 +445,7 @@ def _remove_fixture():
 def test_remove_choice_requires_choice(client):
     r = client.post("/api/filament_attributes/remove_choice", json={})
     assert r.status_code == 400
-    assert r.get_json() == {"success": False, "msg": "choice is required"}
+    assert r.get_json() == {"success": False, "msg": "Name the tag first."}
 
 
 def test_remove_choice_unknown_choice_and_missing_field(client, monkeypatch):
