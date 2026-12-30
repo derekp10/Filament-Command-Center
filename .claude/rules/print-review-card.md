@@ -54,7 +54,7 @@ The spool boxes take the width their line has, and on a phone a row's name has a
 
 | `print_deduct.py` | cancel/ambiguous-review confirm-apply (`api_cancel_deduct_confirm`) |
 
-User-confirmed deduct: re-reads CURRENT `used_weight` (so a weigh-out between preview and confirm isn't clobbered), clamps grams to the effective remaining (43.1), writes `used_weight` via `update_spool`; activity-log on success/failure.
+User-confirmed deduct: re-reads CURRENT `used_weight` (so a weigh-out between preview and confirm isn't clobbered), clamps grams to the effective remaining (43.1), writes `used_weight` via `update_spool`; activity-log on success/failure. No line of an Apply or a Discard calls the card a cancel: a finished print's and uncharged grams' use them too (`tests/test_review_apply_words.py`).
 
 **Explicit picks (43.3):** `charges` — `[{position, sid, grams}]` for a `no_spool` review, `[{row, sid, grams}]` to keep or redirect a row — validated by `_rows_from_charges` (an archived pick is charged what it still has on record and stays archived, Derek's 43.2 answer; a missing spool is detected by the record's `id`, because `get_spool` returns Spoolman's truthy 404 body), then run through the same loop; without `charges` the old `updates` stand; a no_spool card's Apply must carry them (Group 64.3 (5) retired the old re-check, `_confirm_no_spool_review`, which re-read the heads at Apply time and charged whatever was loaded then: a pick-less no_spool Apply is refused with `stale_page` and "reload" words, the card kept).
 

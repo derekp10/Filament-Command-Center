@@ -126,7 +126,7 @@ def test_an_apply_names_what_it_charged_and_what_it_left(swapped):
         {"row": 243, "sid": 243, "grams": 75.32}, {"row": 231, "sid": 231, "grams": 21.9},
         {"position": 4, "sid": 42, "grams": 20.0}, {"position": 4, "sid": 77, "grams": 40.0}])
     assert done["status"] == "confirmed", done
-    assert line(p, "from #42") == (f"✔️ {INDX} RCOI-5: cancel-deduct 20.00g from #42 Acme PETG (White) (confirmed) "
+    assert line(p, "from #42") == (f"✔️ {INDX} RCOI-5: charged 20.00g from #42 Acme PETG (White) (confirmed in 🛑 Review) "
                                    "[➔ 17.8g remaining]")
     assert line(p, "had only") == (f"⚠️ {INDX} RCOI-5: #77 Acme PETG (Blue) had only 10.0g left, so 30.00g of this "
                                    "print weren't charged to it — weigh the spools to true up.")
@@ -160,7 +160,7 @@ def test_its_row_is_charged_once_by_the_cards_apply(unread):
     p.at("15:10")
     done = confirm(f"{JOB}#shortfall", rev=0, updates={"42": 30.08})
     assert done["status"] == "confirmed" and p.used(42) == 992.28, done
-    assert line(p, "cancel-deduct").startswith(f"✔️ {INDX} RCOI-5: cancel-deduct 30.08g from #42 Acme PETG (White) ")
+    assert line(p, "confirmed in 🛑 Review").startswith(f"✔️ {INDX} RCOI-5: charged 30.08g from #42 Acme PETG (White) ")
     assert p.rest is None
 
 
