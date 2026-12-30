@@ -2831,7 +2831,7 @@ def api_stock_report():
     except Exception as e:
         state.logger.error(f"Low-stock list failed: {e}")
         return jsonify({"success": False, "error": "report_failed",
-                        "msg": f"FCC couldn't build the Low-stock list: {e}"}), 500
+                        "msg": "FCC couldn't build the list. Try again in a moment."}), 500
 
 
 @app.route('/api/filament/<int:fid>/stock_exclusion', methods=['POST', 'DELETE'])
@@ -2866,7 +2866,7 @@ def api_filament_stock_exclusion(fid):
     except Exception as e:
         state.logger.error(f"Low stock exclusion, filament {fid}: {e}")
         return jsonify({"success": False, "error": "failed",
-                        "msg": f"FCC couldn't change it: {e}"}), 500
+                        "msg": "FCC couldn't change it. Try again in a moment."}), 500
     res["success"] = True
     return jsonify(res)
 

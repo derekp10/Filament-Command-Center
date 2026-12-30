@@ -85,8 +85,8 @@ window.fccHearFirst = (type, fn) => (typeof window.addEventListener === 'functio
 // delete whose answer was lost said of a spool that was gone (Group 73's review). `whether`:
 // "#42 was deleted"; `check`, a sentence: how to find out; `e`: what its catch caught (an error
 // page is an answer, and no JSON).
-window.fccNoAnswer = (whether, check, e) => (e instanceof SyntaxError ? "FCC's answer couldn't be read" : "FCC didn't answer")
-    + `, so the page can't tell whether ${whether}. ${check}`;
+window.fccAnswerLost = (e) => (e instanceof SyntaxError ? "FCC's answer couldn't be read" : "FCC didn't answer");
+window.fccNoAnswer = (whether, check, e) => `${window.fccAnswerLost(e)}, so the page can't tell whether ${whether}. ${check}`;
 
 // --- SCAN-IN-FLIGHT (the one canonical definition) ---
 // "Is a barcode scanner mid-payload right now?" A scanner types its payload as

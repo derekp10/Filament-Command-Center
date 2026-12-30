@@ -336,14 +336,17 @@ def _logged(page):
 
 
 def test_a_deposit_with_no_answer_is_logged_as_text(qs):
-    """RED: the browser's words went into the line as they came, an element among them."""
+    """RED: the line held the browser's own words as they came, an element among them. It names the
+    place now, as text."""
     _open_grid(qs, loc=PRINTER, slots=FEED2, contents={BOX: []}, buffered=True)
     qs.evaluate("(s) => { window.__answers['/api/identify_scan'] = 'down'; document.querySelector(s).click(); }",
                 f"{GRID} .fcc-qs-slot")
     qs.wait_for_selector(ASK)
     qs.locator("#fcc-quickswap-yes").click()
     got = _logged(qs)
-    assert got["made"] == [] and got["text"] == "❌ Deposit network error: No answer from <egg>FCC</egg>", got
+    assert got["made"] == [] and got["text"] == (
+        f"⚠️ FCC didn't answer, so the page can't tell whether the spool went into {BOX} slot {SLOT}. "
+        "The grid shows what FCC has: look before you press it again."), got
 
 
 def test_a_deposit_another_question_stopped_is_logged_as_text(qs):

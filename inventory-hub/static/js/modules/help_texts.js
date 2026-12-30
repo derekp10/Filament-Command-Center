@@ -510,7 +510,7 @@
         match: { overlay: 'fcc-loose-list' },
         lines: [
             'The spools filed at a place that has more exact ones inside it (a room, or a cart with rows), and not in one of those: the ones to put somewhere more exact.',
-            "They are grouped by place, with a count, and each shows its color, number, name and grams left (? g when FCC doesn't know). The tag not in Locations marks a place FCC knows only from the spools filed there.",
+            "They are grouped by place, with a count, and each shows its color, number, name and grams left (? g when FCC doesn't know). The tag not in Locations marks a place FCC knows only from the spools filed there, and no Type one that has none.",
             "A spool in a dryer box or on a toolhead isn't loose. Unassigned and Unknown have lists of their own, and archived spools are left out.",
             'Click a spool, or go to it with ↑ ↓ and press Enter, to open the window of the place it is in: this list closes first. During an audit a spool opens nothing.',
             'Scans work as on the dashboard (during an audit they go to the audit): scan a spool, then the label of the place you put it in. The list stays as it was read: open it again to see what is left.',
@@ -849,7 +849,7 @@
         lines: [
             "Opens when you scan the QR on a Prusament spool FCC already has (it goes by the link saved with the spool). The scan doesn't put the spool in your buffer: its own label does that.",
             "The filament's blank temperatures are filled in from Prusament's page as you scan, and the 🌡️ line names them. One that is set already is never changed by the scan.",
-            "Temperatures that differ are offered only when every spool of the filament is archived, this one too: Update to Prusament's spec then changes them for the filament.",
+            "Temperatures that differ are offered only when every spool of the filament is archived, this one too: Use Prusament's temperatures then changes them for the filament.",
             "When Prusament's total or empty weight for a spool in stock differs, 📦 Update spool weights puts it on the spool. For a new total a line says whether the grams used or the grams left are kept, and why; Change how… lets you pick the other.",
             "After 📦 Update spool weights the next scan waits for FCC's answer. If the change is refused, the window says why and stays, and scans wait until you press Done (or Esc).",
             'While that spool is open in the wizard, nothing can be updated here: close the wizard first, then scan the QR again.',

@@ -49,9 +49,13 @@ The stack stands in the middle of the page and moves as toasts join and leave, s
 
 A list whose rows light under the mouse asks `window.fccMouseMoved(e)` (inv_core.js) in its `mouseenter`: a browser says that too when the page moves under a mouse at rest (a toast over the list goes, the arrows scroll it), and the arrows lost their pick; a row the mouse's own wheel brings there lights. One window stands for a toast: the audit's report window, opened for the end that ended there, says what the end did, so that end raises no success toast (Derek, 2026-11-04: toasts sit under the overlays, and it peeked out around a short report); a warning still raises its own, and the window's notice line repeats it.
 
+## A message has no word from inside FCC
+
+No field or file name, status code, `CMD:` code or word such as schema, cycle, clamp, tare or override reaches a toast, a question or an Activity Log line: a person reads what happened, and what to press (2026-12-29: about 60 did). `tests/test_plain_words_73_js.py` keeps those out. "The locations file" stays: it is said in many places, and Derek knows it.
+
 ## A change whose answer never came
 
-It may have landed, so it is never "failed" (Group 73's review: "Delete failed: Failed to fetch" was said of a spool that was gone). Its `catch` says `window.fccNoAnswer(whether, check, e)` (inv_core.js; `e`, what it caught: an error page is an answer that couldn't be read): "FCC didn't answer, so the page can't tell whether #42 was deleted. Close this and look for it before you try again." An answer that says no keeps its own words, and so does a 502 with `may_have_saved`.
+It may have landed, so it is never "failed" (Group 73's review: "Delete failed: Failed to fetch" was said of a spool that was gone). Its `catch` says `window.fccNoAnswer(whether, check, e)` (inv_core.js; `e`, what it caught: an error page is an answer that couldn't be read): "FCC didn't answer, so the page can't tell whether #42 was deleted. Close this and look for it before you try again." An answer that says no keeps its own words, and so does a 502 with `may_have_saved`. Where a longer sentence needs only the first half, `window.fccAnswerLost(e)`; the browser's own words ("Failed to fetch") are never in a toast (a weigh-in's log line ends with them). What the press changed is read again where the window can.
 
 ## A display read says "couldn't read"
 

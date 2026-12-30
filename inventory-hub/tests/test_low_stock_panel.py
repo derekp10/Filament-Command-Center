@@ -104,7 +104,7 @@ window.__closeModal = function (id) {
 };
 // The filament window opens (and closes the search panel, as inv_core.js does),
 // unless a test makes its read fail (window.__failOpen: no window, as
-// openFilamentDetails' "Filament Data Missing!" path).
+// openFilamentDetails' "Couldn't read filament #…" path).
 function openFilamentDetails(fid) {
     window.__opened.push(fid);
     if (window.__failOpen) return;

@@ -656,7 +656,7 @@ def test_force_location_override_with_a_failure_shows_the_error(
         page: Page, base_url: str, reset_dom_state_js: str):
     """Spool details -> Force Location -> double-click a shelf row (21.5 commits
     in one gesture). manage_contents answers status 'success' + failures[spool].
-    FAILS on HEAD: "Location updated via override" (R2-05). (A shelf since Group
+    FAILED on the old code: a success toast (R2-05). (A shelf since Group
     40.4: a multi-slot box opens the slot picker first.)"""
     be = FakeBackend(page, manage_contents=lambda b: {"status": "success", "failures": {"999401": REJECT}},
                      extra_locations=[BOX_ROW, SHELF_ROW])
@@ -673,7 +673,7 @@ def test_force_location_override_with_a_failure_shows_the_error(
     err = _toast(page, "a failed override raised no error toast", type_="error", contains=("#999401", REJECT))
     assert err["duration"] and err["duration"] >= 7000, err
     page.wait_for_timeout(500)
-    assert not [t for t in _toasts(page) if "Location updated via override" in (t["text"] or "")], _toasts(page)
+    assert not [t for t in _toasts(page) if (t["text"] or "").startswith("✅")], _toasts(page)
 
 
 @pytest.mark.usefixtures("require_server")
@@ -725,7 +725,7 @@ def test_force_location_asks_on_an_active_print_then_moves_with_the_head(
     _until(page, lambda: len(be.bodies("/api/manage_contents")) >= 2, 5_000, "Yes sent no retry")
     assert be.bodies("/api/manage_contents")[1]["confirmed_toolheads"] == [TH], be.bodies("/api/manage_contents")
     _toast(page, "the confirmed override raised no success toast", type_="success",
-           contains=("Location updated via override",))
+           contains=("✅ #999401", f"→ {SHELF}"))
 
 
 @pytest.mark.usefixtures("require_server")
@@ -952,13 +952,13 @@ OPEN_TAP_JS = """([box, slot, th]) => {
     (409, {"action": "return_failed", "error": REJECT}, f"Return failed: {REJECT}"),
     (409, {"action": "return_ambiguous", "error": f"{TH} holds 2 spools — eject the wrong one first"},
      "eject the wrong one first"),
-    (502, "<html><body>502 Bad Gateway</body></html>", "server answered 502"),
+    (502, "<html><body>502 Bad Gateway</body></html>", "FCC's answer couldn't be read, so the page can't tell whether"),
 ], ids=["return_failed", "return_ambiguous", "non_json_502"])
 def test_return_failures_raise_a_7s_error_toast(
         page: Page, base_url: str, reset_dom_state_js: str, status, payload, expect):
     """Move-pipeline follow-ups item 6 / Group 39.8: no test drove these toasts.
     The non-JSON case FAILS on HEAD: r.json() threw and the catch toasted
-    "Return — network error" for a server that did answer. (Group 40.6: the
+    "Return — network error" for a server that did answer; whether it landed, nobody can say. (Group 40.6: the
     dry run answers a plan first; the Return itself fails.)"""
     plan = _ret_plan(spool=_RETURN_RESIDENT["id"], display=_RETURN_RESIDENT["display"])
     be = FakeBackend(page, contents={TH: [_RETURN_RESIDENT]}, dryer_slots=BINDINGS,
@@ -975,7 +975,7 @@ def test_return_failures_raise_a_7s_error_toast(
 @pytest.mark.usefixtures("require_server")
 @pytest.mark.parametrize("status,payload,expect", [
     (409, {"action": "quickswap_failed", "error": REJECT}, f"Quick-swap failed: {REJECT}"),
-    (502, "<html><body>502 Bad Gateway</body></html>", "server answered 502"),
+    (502, "<html><body>502 Bad Gateway</body></html>", "FCC's answer couldn't be read, so the page can't tell whether"),
 ], ids=["quickswap_failed", "non_json_502"])
 def test_quickswap_failures_raise_a_7s_error_toast(
         page: Page, base_url: str, reset_dom_state_js: str, status, payload, expect):

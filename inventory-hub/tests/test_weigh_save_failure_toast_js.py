@@ -13,7 +13,7 @@ And nothing reached the Activity Log: the route logs a refused write only to
 hub.log (state.logger), so a person who missed the toast had no record of it.
 
 Now the toast is the route's `msg`, else its `error`, else "Failed to update
-weight", and "Error updating weight" when no answer could be read, each for 7 s;
+weight", and that the page can't tell when no answer could be read, each for 7 s;
 and the page writes the one Activity Log line (window.logClientEvent, ERROR),
 naming the spool and saying what the toast said, escaped (the log is HTML).
 
@@ -34,6 +34,7 @@ Base proof (c2f4222): every test here is RED there.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -78,9 +79,14 @@ return { toasts: __rec.toasts, logs: __rec.logs,
 """
 
 
+# The page's own words for an answer that never came (inv_core.js; the harness loads the one module).
+_CORE = (Path(__file__).resolve().parents[1] / "static" / "js" / "modules" / "inv_core.js").read_text(encoding="utf-8")
+NO_ANSWER = _CORE[_CORE.index("window.fccAnswerLost = "):_CORE.index("// --- SCAN-IN-FLIGHT")]
+
+
 def _save(tmp_path, answer=None, kind="answer"):
     res = run_js(tmp_path, ["inv_weigh_out.js"],
-                 SAVE.replace("__ANSWER__", json.dumps(answer)).replace("__KIND__", json.dumps(kind)))
+                 NO_ANSWER + SAVE.replace("__ANSWER__", json.dumps(answer)).replace("__KIND__", json.dumps(kind)))
     assert res["unhandled"] == [] and res["saves"] == 1, res
     return res
 
@@ -123,11 +129,13 @@ def test_the_log_line_keeps_the_raw_error_when_the_msg_doesnt_hold_it(tmp_path):
 ], ids=["no-answer", "not-json"])
 def test_a_save_with_no_answer_it_can_read_says_so_for_7_seconds(tmp_path, kind, why):
     """RED: "Error updating weight" stays up 7 s (it was 2 s), and the Activity Log
-    line says it with what went wrong, escaped. On the base: 2 s, no log line."""
+    line says it with what went wrong, escaped. On the base: 2 s, no log line.
+    The words say since 2026-12-29 that it may have been saved (window.fccNoAnswer)."""
     res = _save(tmp_path, kind=kind)
-    assert [(t["msg"], t["type"], t["duration"]) for t in res["toasts"]] == [
-        ("Error updating weight", "error", 7000)], res
-    assert res["logs"] == [{"msg": f"❌ Spool #77: Error updating weight ({_esc(why)})", "level": "ERROR"}], res
+    said = "FCC didn't answer" if kind == "no-answer" else "FCC's answer couldn't be read"
+    words = f"{said}, so the page can't tell whether %s weight was saved. Check its grams before you save it again."
+    assert [(t["msg"], t["type"], t["duration"]) for t in res["toasts"]] == [(words % "#77's", "error", 7000)], res
+    assert res["logs"] == [{"msg": f"❌ Spool #77: {_esc(words % 'its')} ({_esc(why)})", "level": "ERROR"}], res
 
 
 # The real page: /api/spool/update answers the refusal; every other request is the

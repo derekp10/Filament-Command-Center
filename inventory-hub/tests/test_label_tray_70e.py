@@ -338,6 +338,10 @@ def test_its_start_menu_entry_lends_its_name_to_no_other_program(tray):
     # With no .cmd beside it (another program kept the set-up from putting it there), the entry opens the helper all the same.
     assert bare[0].lower().endswith(r"\system32\conhost.exe")
     assert bare[1].endswith(f'-File "{tray["folder"] / "fcc-label-helper.ps1"}" -Tray -Show')
+    # Windows' own two programs, by their full paths: by its name, one of the same name beside the file would start.
+    start = [w for w in read("FCC label helper.cmd").splitlines() if w.startswith("start ")]
+    assert len(start) == 1 and start[0].split('"')[3::2][:2] == [r"%SystemRoot%\System32\conhost.exe",
+                                                                r"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"], start
 
 
 def test_an_error_in_its_window_goes_to_its_log_once_and_it_runs_on(tray):

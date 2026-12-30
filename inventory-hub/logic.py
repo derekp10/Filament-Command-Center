@@ -974,6 +974,9 @@ def _resolve_legacy_spool_lookup(legacy_id):
             'material': fil.get('material') or '',
             'vendor_name': (fil.get('vendor') or {}).get('name') or '',
             'color_hex': fil.get('color_hex') or '',
+            # Its swatch's: every color of a multi-color filament.
+            'color': info.get('color') or '',
+            'color_direction': info.get('color_direction') or 'longitudinal',
             'display': info.get('text') or info.get('text_short') or f"Spool #{s.get('id')}",
         })
     return {'type': 'ambiguous', 'legacy_id': str(legacy_id), 'candidates': candidates}
@@ -983,6 +986,7 @@ def _resolve_legacy_spool_lookup(legacy_id):
 # (the locations file's own error, or what Spoolman answered).
 LOCATIONS_UNREAD_SCAN = ("Couldn't read the locations file, so FCC couldn't check that scan. "
                          "Scan it again in a moment.")
+UNKNOWN_CODE = "FCC doesn't know that code, so it did nothing."
 LOCATIONS_UNREAD_SLOT_SCAN = ("Couldn't read the locations file, so nothing was moved. "
                               "Scan it again in a moment.")
 LOCATIONS_UNREAD_MOVE = "Couldn't read the locations file, so nothing was moved. Try again in a moment."
@@ -1238,9 +1242,9 @@ def resolve_scan(text):
         if text.upper() in valid_ids:
             return {'type': 'location', 'id': text.upper()}
         else:
-            return {'type': 'error', 'msg': 'Unknown Code (Use LOC: prefix)'}
+            return {'type': 'error', 'msg': UNKNOWN_CODE}
         
-    return {'type': 'error', 'msg': 'Unknown Code'}
+    return {'type': 'error', 'msg': UNKNOWN_CODE}
 
 def is_closed_dialogs_cancel(text):
     """A scan resolve_scan reads as cancel that a running session must not take
@@ -3688,7 +3692,7 @@ def _left_in_place_reason(sp, buffer_ids, printer_map, loc_info_map):
     `location` is the same thing."""
     sid = sp.get('id')
     if sp.get('is_ghost'):
-        return "deployed to a live toolhead"
+        return "loaded on a toolhead"
     if sp.get('archived'):
         return "archived"
     try:
@@ -3702,7 +3706,7 @@ def _left_in_place_reason(sp, buffer_ids, printer_map, loc_info_map):
     # on a multi-head Printer row itself is not loaded anywhere, so it moves
     # (Group 40 item H): Bulk Move can clean up what 40.0a now prevents.
     if _holds_one_spool(str(sp.get('location', '') or '').strip().upper(), printer_map, loc_info_map):
-        return "loaded in a toolhead slot"
+        return "loaded on a toolhead"
     return ""
 
 
@@ -3758,7 +3762,7 @@ def plan_bulk_move(source, dest):
         plan["blocked_reason"] = "same"
         return plan
     if locations_db.is_descendant(dest, source, loc_list=loc_list):
-        plan["msg"] = f"{dest} is inside {source} — can't bulk-move a location into its own descendant."
+        plan["msg"] = f"{dest} is inside {source}: pick a place outside it."
         plan["blocked_reason"] = "descendant"
         return plan
 
@@ -4219,7 +4223,7 @@ def process_bulk_move_scan(scan_result):
                         "msg": (f"Bulk move done: moved {result.get('moved', 0)}, but FCC couldn't "
                                 f"verify it with Spoolman. Check the Activity Log.")}
             return {"status": "success", "msg": "Bulk move complete"}
-        return {"status": "error", "msg": "Command not allowed during a bulk move."}
+        return {"status": "error", "msg": "That QR does nothing during a bulk move: finish it, or press ❌ Cancel first."}
 
     # 2. LOCATION scans — capture source, then dest.
     if scan_result and scan_result.get('type') == 'location':
@@ -4251,12 +4255,12 @@ def process_bulk_move_scan(scan_result):
             state.add_log_entry(
                 f"🔀 Bulk move preview: <b>{n}</b> spool(s) {sess.get('source_id')} → "
                 f"<b>{loc_id}</b>" + (f", {k} left in place" if k else "") +
-                ". Scan CMD:DONE (or press Commit) to move.", "INFO", "00d4ff")
+                ". Press 🔀 Commit Move, or scan the QR under it, to move them.", "INFO", "00d4ff")
             return {"status": "success"}
         return {"status": "error", "msg": "Bulk move is not awaiting a location."}
 
     # 3. Anything else (spool / filament / assignment) is not meaningful here.
-    return {"status": "error", "msg": "Scan a LOCATION during a bulk move (or CMD:CANCEL)."}
+    return {"status": "error", "msg": "A bulk move is armed: scan a place's label, or press ❌ Cancel to end it."}
 
 
 # Serializes commit_bulk_move_session so a double-click / double-scan (or two
@@ -4898,7 +4902,7 @@ def perform_force_unassign(spool_id, confirm_active_print=False):
         extra[PRE_BOX_KEY] = ""   # Group 42.6: a move elsewhere uses the note up
 
     if spoolman_api.update_spool(spool_id, {"location": "", "extra": extra}):
-        state.add_log_entry(f"🗑️ Force Unassigned #{spool_id}", "WARNING")
+        state.add_log_entry(f"📤 #{spool_id} was moved to Unassigned", "WARNING")
         # Group 42.1: leaving a head this way releases its own single-slot box
         # too (Force Location → Unassigned, an archive with weight left). A
         # weigh-out to 0 g is released earlier, by update_spool's archive edge.
@@ -7094,7 +7098,7 @@ def _audit_spool_scan(session, sid, how=None):
     scan found the spool when it read no label (_audit_found_words), None for a real
     read of its label; the log line and `heard` say the same."""
     if not session.get('location_id'):
-        return _audit_refuse("Scan a Location first!")
+        return _audit_refuse("Scan the label of the place you are auditing first.")
     scanned = session.setdefault('scanned_items', [])
     if sid in scanned:
         if _audit_row_unread(session, sid):
@@ -8211,14 +8215,14 @@ def process_audit_scan(scan_result, how=None):
             return _audit_need_label(session)
         if scan.get('cmd') == 'found':
             return _audit_found_by_qr(session, scan)
-        return _audit_refuse("Command not allowed in Audit")
+        return _audit_refuse("That QR does nothing during an audit: finish or cancel the audit first.")
     if kind == 'location':
         return _audit_location_scan(session, scan.get('id'))
     if kind == 'spool':
         return _audit_spool_scan(session, scan.get('id'), how)
     if kind == 'error':
-        return _audit_refuse(scan.get('msg') or "Unknown scan type")
-    return _audit_refuse(_AUDIT_OTHER_SCANS.get(kind) or "Unknown scan type")
+        return _audit_refuse(scan.get('msg') or UNKNOWN_CODE)
+    return _audit_refuse(_AUDIT_OTHER_SCANS.get(kind) or UNKNOWN_CODE)
 
 def get_live_spools_data(spool_ids, spools=None):
     """

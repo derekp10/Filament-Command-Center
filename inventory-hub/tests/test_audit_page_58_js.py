@@ -1332,7 +1332,7 @@ return { closed, scans: scans(), active: state.auditActive, up: panelUp(), toast
 """ % json.dumps(modal))
     assert res["closed"] is None and res["scans"] == []
     assert res["active"] is True and res["up"] is True
-    assert {"msg": "Ignored a second read of CMD:CANCEL", "type": "info"} in res["toasts"]
+    assert {"msg": "Ignored a second read of the Cancel QR", "type": "info"} in res["toasts"]
 
 
 def test_a_cancel_scanned_after_a_double_reads_window_is_meant(tmp_path):

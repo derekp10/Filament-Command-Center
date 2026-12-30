@@ -14,10 +14,10 @@ window.weighOutMode = 'net';
 // Keyed by spool id. Each entry: { initial, used, empty, cascade, context, fetchedAt }.
 const weighOutDetailsCache = new Map();
 const MODE_HINTS = {
-    gross: 'used = initial − (gross − empty_tare)',
-    net: 'used = initial − net',
-    additive: 'used = current_used + delta',
-    set_used: 'used = value (override)',
+    gross: 'left = what the scale says − the empty spool',
+    net: 'left = your number',
+    additive: 'used = used so far + your number',
+    set_used: 'used = your number',
 };
 const MODE_PLACEHOLDERS = {
     gross: 'scale w/ spool',
@@ -955,12 +955,12 @@ window.updateWeighRowPreview = (inputEl) => {
         return;
     }
     if (r.requires_empty) {
-        previewEl.innerHTML = `<span style="color:#f5b342;">⚠ missing tare — Save will prompt</span>`;
+        previewEl.innerHTML = `<span style="color:#f5b342;">⚠ no empty spool weight: Save asks for it</span>`;
         return;
     }
     let cap = '';
-    if (r.capped === 'high') cap = ' <span style="color:#f5b342;">(capped)</span>';
-    else if (r.capped === 'low') cap = ' <span style="color:#f5b342;">(clamped to 0)</span>';
+    if (r.capped === 'high') cap = ' <span style="color:#f5b342;">(it counts as all used)</span>';
+    else if (r.capped === 'low') cap = ' <span style="color:#f5b342;">(it counts as full)</span>';
     previewEl.innerHTML = `→ used <strong>${window.fmtGramsPrecise(r.used_weight)}g</strong> · remaining <strong>${window.fmtGramsPrecise(r.remaining)}g</strong>${cap}`;
 };
 
@@ -1086,7 +1086,7 @@ window.saveWeighOutRow = async (idStr) => {
             return;
         }
         if (!r || r.error) {
-            showToast('Could not compute used weight', 'error');
+            showToast("FCC couldn't work out the used weight from that.", 'error');
             return;
         }
         if (r.requires_empty) {
@@ -1144,7 +1144,7 @@ window.saveWeighOutRow = async (idStr) => {
             weighOutDetailsCache.set(id, details);
             r = computeRowResult(id, raw, mode);
             if (!r || r.error || r.requires_empty) {
-                showToast('Could not compute used weight', 'error');
+                showToast("FCC couldn't work out the used weight from that.", 'error');
                 return;
             }
         }
@@ -1532,8 +1532,9 @@ window.saveSpoolWeight = (idStr, newWeight, updatesObj = null, autoArchiveOpts =
     .catch(e => {
         setProcessing(false);
         console.error("Weigh update failed", e);
-        showToast("Error updating weight", "error", 7000);
-        logWeighFailure(id, `Error updating weight (${(e && e.message) || 'no answer'})`);
+        const words = (whose) => window.fccNoAnswer(`${whose} weight was saved`, 'Check its grams before you save it again.', e);
+        showToast(words(`#${id}'s`), "error", 7000);
+        logWeighFailure(id, `${words('its')} (${(e && e.message) || 'no answer'})`);
         markSaving(id, false);
         refocusAfterFailedSave(id);
     });

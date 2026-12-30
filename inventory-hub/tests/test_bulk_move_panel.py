@@ -143,8 +143,8 @@ _PREVIEW = {
             _row(102, "Prusament Galaxy Black", "2b2b3a", slot="2", weight=245.0),
         ],
         "skipped": [
-            _row(201, "Ghosted A", reason="deployed to a live toolhead"),
-            _row(202, "Ghosted B", reason="deployed to a live toolhead"),
+            _row(201, "Ghosted A", reason="loaded on a toolhead"),
+            _row(202, "Ghosted B", reason="loaded on a toolhead"),
             _row(203, "Old Archived", reason="archived"),
         ],
         "stats": {"movable": 2, "skipped": 3},
@@ -204,11 +204,11 @@ def test_skipped_rows_are_grouped_by_reason_with_counts(
     overlay = _open(page, base_url, reset_dom_state_js, _PREVIEW)
 
     groups = overlay.locator(".fcc-bulk-skip-group")
-    expect(groups).to_have_count(2)             # 'live toolhead' + 'archived'
+    expect(groups).to_have_count(2)             # 'loaded on a toolhead' + 'archived'
     expect(overlay).to_contain_text("Left in place (3)")
 
-    ghost = overlay.locator('.fcc-bulk-skip-group[data-reason="deployed to a live toolhead"]')
-    expect(ghost).to_contain_text("deployed to a live toolhead")
+    ghost = overlay.locator('.fcc-bulk-skip-group[data-reason="loaded on a toolhead"]')
+    expect(ghost).to_contain_text("loaded on a toolhead")
     expect(ghost).to_contain_text("(2)")
     expect(ghost.locator(".fcc-bulk-tile")).to_have_count(2)
     # Small groups start expanded.

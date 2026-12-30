@@ -53,7 +53,7 @@
 
 1. Each set-up gives the printer a new token, so an earlier helper for it stops, here or on another PC, and says where the printer is set up now.
 2. The set-up installs for one Windows user, with no administrator: `%LOCALAPPDATA%\FCC label helper`.
-3. The pasted line's text holds no token, and FCC hands out only the helper's three files, never a settings file.
+3. The pasted line's text holds no token, and FCC hands out only the helper's own files, never a settings file.
 4. The helper never updates by itself: its window, its menu and FCC's Settings offer it.
 5. FCC gets no password for this: anyone on the home network who can open FCC can set a PC up, as they can already print from it and read its tokens in Settings.
 

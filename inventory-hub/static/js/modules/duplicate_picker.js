@@ -5,7 +5,7 @@ console.log("🚀 Loaded Module: DUPLICATE PICKER");
 //
 // payload: { legacy_id: string, candidates: [{id, remaining_weight, location,
 //            archived, filament_id, filament_name, material, vendor_name,
-//            color_hex, display}, ...] }
+//            color_hex, color, color_direction, display}, ...] }
 // opts.onSelect(spoolId, source): called when the user picks a spool with
 //                 "✓ Use selected" (source 'keyboard': a pick from the list is
 //                 no label scan), or scans a listed spool's own label (an
@@ -186,15 +186,17 @@ window.showLegacySpoolPicker = (payload, opts = {}) => {
                 type: 'spool',
                 display: c.display || `#${c.id}`,
             });
-            const words = ok ? `Added Spool #${c.id} to Print Queue` : 'Label already in queue';
-            if (window.showToast) window.showToast(words, ok ? 'success' : 'info', 4000);
+            const ref = window.fccSpoolRef ? window.fccSpoolRef(c) : null;
+            const words = (who) => `The label of ${who} is in the print queue${ok ? '' : ' already'}`;
+            if (window.showToast) window.showToast(words(`#${c.id}`), ok ? 'success' : 'info', 4000,
+                ref ? { [c.id]: ref } : null);
             // Group 69.5b: during an audit the picker opens over the panel, and the
             // toast layer is under it, so the panel's notice line says it too (the line
             // as it is: no new look). The next good scan clears it, as it does a
             // refusal. With the panel hidden the toast is in view, and the notice goes
             // only to a report window that is open.
             const st = (typeof state !== 'undefined') ? state : window.state;
-            if (st && st.auditActive && window.auditPanelNotice) window.auditPanelNotice(words);
+            if (st && st.auditActive && window.auditPanelNotice) window.auditPanelNotice(words(`#${c.id}${ref && ref.name ? ` ${ref.name}` : ''}`));
         }
         // Re-labeling is the disambiguation route — don't continue the
         // original scan flow (the legacy id is still ambiguous until the

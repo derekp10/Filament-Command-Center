@@ -24,7 +24,7 @@ APPLY = "/api/spool/prusament_apply_weights"
 
 SW = {
     "updates": {"initial_weight": 1065.0},
-    "rows": [{"key": "initial_weight", "label": "Total (net)", "current": 1000.0, "scanned": 1065.0}],
+    "rows": [{"key": "initial_weight", "label": "Filament when full", "current": 1000.0, "scanned": 1065.0}],
     "used": 300.0,
     "remaining": {"current": 700.0, "new": 765.0},
     "blocked": None,
@@ -195,7 +195,7 @@ def test_a_held_window_shows_no_keep(wiz):  # noqa: F811
     text = _section(wiz)
     assert "Keeps its" not in text and "When the total changes" not in text, text
     assert wiz.locator("#pm-keep-pick").count() == 0 and wiz.locator("#pm-keep").count() == 0
-    assert "Total (net)" in text and "#57 is open in the wizard" in text, text
+    assert "Filament when full" in text and "#57 is open in the wizard" in text, text
     assert wiz.locator("#pm-keep-change").count() == 0
     assert wiz.locator("#pm-update-weights").count() == 0
     assert wiz.evaluate("window.__errors") == []

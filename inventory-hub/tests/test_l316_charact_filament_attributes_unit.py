@@ -372,7 +372,7 @@ def test_add_choice_requires_choice(client):
     """Blank / missing choice -> 400 with the exact msg."""
     r = client.post("/api/filament_attributes/add_choice", json={"choice": "  "})
     assert r.status_code == 400
-    assert r.get_json() == {"success": False, "msg": "choice is required"}
+    assert r.get_json() == {"success": False, "msg": "Name the tag first."}
 
 
 def test_add_choice_rejects_over_80_chars(client):
@@ -380,7 +380,7 @@ def test_add_choice_rejects_over_80_chars(client):
                     json={"choice": "x" * 81})
     assert r.status_code == 400
     assert r.get_json() == {"success": False,
-                            "msg": "choice too long (max 80 chars)"}
+                            "msg": "That tag is too long: 80 characters at most."}
 
 
 def test_add_choice_delegates_and_passes_through(client, monkeypatch):
@@ -445,11 +445,11 @@ def _remove_fixture():
 def test_remove_choice_requires_choice(client):
     r = client.post("/api/filament_attributes/remove_choice", json={})
     assert r.status_code == 400
-    assert r.get_json() == {"success": False, "msg": "choice is required"}
+    assert r.get_json() == {"success": False, "msg": "Name the tag first."}
 
 
 def test_remove_choice_unknown_choice_and_missing_field(client, monkeypatch):
-    """Choice not in the schema list -> HTTP 200 success:false (repr'd name)
+    """Choice not in the schema list -> HTTP 200 success:false, its name said
     and the filament list is never fetched. Missing filament_attributes
     field entirely -> its own success:false msg."""
     fields, filaments = _remove_fixture()
@@ -458,14 +458,14 @@ def test_remove_choice_unknown_choice_and_missing_field(client, monkeypatch):
                     json={"choice": "Z"})
     assert r.status_code == 200
     assert r.get_json() == {"success": False,
-                            "msg": "'Z' is not a current choice"}
+                            "msg": 'There is no tag "Z".'}
     assert _methods(calls) == ["GET"]  # field list only
 
     _install_wire(monkeypatch, fields=[{"key": "other"}])
     body = client.post("/api/filament_attributes/remove_choice",
                        json={"choice": "A"}).get_json()
     assert body == {"success": False,
-                    "msg": "filament_attributes field not found"}
+                    "msg": "Spoolman has no tag list yet."}
 
 
 def test_remove_choice_usage_requires_force(client, monkeypatch):
@@ -715,7 +715,7 @@ def test_sweep_zero_filaments_transient_guard(client, monkeypatch):
     body = client.post("/api/filament_attributes/sweep_unused",
                        json={"force": True}).get_json()
     assert body["success"] is False
-    assert "refusing to compute usage" in body["msg"]
+    assert "can't tell which tags are unused" in body["msg"]
     assert "DELETE" not in _methods(calls)
 
 
@@ -724,7 +724,7 @@ def test_sweep_missing_field(client, monkeypatch):
     body = client.post("/api/filament_attributes/sweep_unused",
                        json={}).get_json()
     assert body == {"success": False,
-                    "msg": "filament_attributes field not found"}
+                    "msg": "Spoolman has no tag list yet."}
 
 
 def test_sweep_preview_lists_unused(client, monkeypatch):

@@ -186,14 +186,14 @@ def test_lowercase_and_whitespace_normalized(client):
 
 def test_skips_ghost_archived_buffered_and_toolhead_loaded(client):
     """Only the plain direct spool is movable; the other four are each skipped
-    with a distinct reason. (id 5 carries a toolhead location to exercise the
+    with its reason. (id 5 carries a toolhead location to exercise the
     D2 flat-scope Printer-source guard without a printer source.)"""
     contents = [
         _spool(1),                                  # movable
         _spool(2, is_ghost=True),                   # deployed → live feed
         _spool(3, archived=True),                   # archived
         _spool(4),                                  # in the buffer
-        _spool(5, location="XL-1"),                 # loaded in a toolhead slot
+        _spool(5, location="XL-1"),                 # loaded on a toolhead
     ]
     with _bulk_env(strict_map={"PM-DB-A": contents}, buffer=[{"id": 4}]) as mv:
         r = client.post("/api/bulk_move", json={"source": "PM-DB-A", "dest": "SHELF-B"})
@@ -201,10 +201,10 @@ def test_skips_ghost_archived_buffered_and_toolhead_loaded(client):
     assert body["moved_ids"] == [1]
     reasons = {s["id"]: s["reason"] for s in body["skipped"]}
     assert reasons == {
-        2: "deployed to a live toolhead",
+        2: "loaded on a toolhead",
         3: "archived",
         4: "in the scan buffer",
-        5: "loaded in a toolhead slot",
+        5: "loaded on a toolhead",
     }
     assert mv.call_args[0][1] == [1]
 

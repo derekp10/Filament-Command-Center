@@ -986,8 +986,8 @@ def test_an_edit_that_never_loaded_offers_no_save(wiz, how):
     else:
         wiz.evaluate("() => { window.__answers['/api/spool_details'] = { success: false }; }")
     wiz.evaluate("() => { window.openEditWizard(58); }")
-    wiz.wait_for_function("() => /Failed to (connect for edit|fetch spool data)/"
-                          ".test(document.getElementById('wiz-status-msg').innerText)")
+    wiz.wait_for_function("() => document.getElementById('wiz-status-msg').innerText === "
+                          "\"Couldn't read spool #58: close this window and open Edit Spool again.\"")
     wiz.locator("#wiz-spool-comment").fill("typed")
     for kind in ("manual", "external"):      # New Manual Form sets Save itself; Import Database runs the check
         wiz.evaluate("(k) => wizardSelectType(k)", kind)

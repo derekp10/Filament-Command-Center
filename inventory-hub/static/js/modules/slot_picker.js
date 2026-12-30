@@ -833,12 +833,13 @@
             })
             .catch((e) => {
                 if (s.settled || gen !== s.loadGen) return;
-                const why = (e && e.message) || 'network error';
+                const why = window.fccAnswerLost(e);
+                console.error(e);
                 const _e = window.escHtml || String;      // the review of Group 67 (B3): outside text
                 if (window.logClientEvent) window.logClientEvent(`⚠️ Slot picker for ${_e(s.location)} didn't load: ${_e(why)}`, 'WARNING');
                 s.model = { read_ok: false };
                 s.view = 'message';
-                _renderMessage(s, `⚠️ The slot picker couldn't load (${why}). Retry, or cancel.`, true);
+                _renderMessage(s, `⚠️ ${why}, so the slot picker couldn't load. Retry, or cancel.`, true);
                 _applyPendingScan(s, false);
             });
     };

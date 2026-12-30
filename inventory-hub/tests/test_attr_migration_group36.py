@@ -350,7 +350,7 @@ def test_remove_choice_refuses_a_transient_empty_filament_list(client, monkeypat
                              "purge": True}).get_json()
 
     assert body["success"] is False
-    assert "possibly-transient empty list" in body["msg"]
+    assert "listed no filaments, so FCC changed nothing" in body["msg"]
     assert "DELETE" not in [m for (m, _u, _j) in calls]
 
 
@@ -366,7 +366,7 @@ def test_purging_the_last_choice_is_refused(client, monkeypatch):
                              "purge": True}).get_json()
 
     assert body["success"] is False
-    assert "last remaining choice" in body["msg"]
+    assert '"OnlyOne" is the last tag' in body["msg"]
     assert "DELETE" not in [m for (m, _u, _j) in calls]
 
 
@@ -380,7 +380,7 @@ def test_sweeping_every_remaining_choice_is_refused(client, monkeypatch):
                        json={"force": True}).get_json()
 
     assert body["success"] is False
-    assert "every remaining choice" in body["msg"]
+    assert "all the tags there are" in body["msg"]
     assert "DELETE" not in [m for (m, _u, _j) in calls]
 
 
@@ -399,7 +399,7 @@ def test_a_concurrent_migration_is_rejected_with_409(client, monkeypatch):
         rca._MIGRATION_LOCK.release()
 
     assert r.status_code == 409
-    assert "already running" in r.get_json()["msg"]
+    assert "still writing the tags back" in r.get_json()["msg"]
 
 
 # ---------------------------------------------------------------------------

@@ -2424,7 +2424,7 @@ def test_a_throw_before_the_request_says_nothing_was_sent_and_leaves_nothing_uns
     wiz.evaluate("() => { window.wizardSubmit(); }")
     wiz.wait_for_function("() => wizardState.saving == null")
     text = wiz.locator("#wiz-status-msg").inner_text()
-    assert text == "Frontend Error: <i>early</i>. Nothing was sent."
+    assert text == "This page hit an error (<i>early</i>), so nothing was sent."
     assert wiz.evaluate("() => wizardState.vendorUnsure") is False
     assert wiz.evaluate("() => window.__posts.filter((p) => p.url === '/api/edit_spool_wizard').length") == 0
 

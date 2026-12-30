@@ -684,7 +684,7 @@ console.log("🚀 Loaded Module: CONFIG");
             });
             const d = await r.json();
             if (!d.success) {
-                window.showToast && window.showToast(`Add failed: ${d.msg || 'unknown'}`, 'error', 7000);
+                window.showToast && window.showToast(d.msg || `The tag "${choice}" wasn't added.`, 'error', 7000);
                 return;
             }
             window.showToast && window.showToast(`Added the tag "${choice}"`, 'success', 4000);

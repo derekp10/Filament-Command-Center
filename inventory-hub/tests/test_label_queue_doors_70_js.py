@@ -312,7 +312,7 @@ def test_no_door_toasts_added_on_its_own_any_more():
     the helper only one door used are gone."""
     texts = [p.read_text(encoding="utf-8") for p in (ROOT / "static" / "js" / "modules").glob("*.js")]
     texts += [p.read_text(encoding="utf-8") for p in (ROOT / "templates").rglob("*.html")]
-    for gone in ("'Added to Print Queue'", "'Added to Queue'", "Label added to print queue!",
+    for gone in ("'Added to Print Queue'", "'Added to Queue'", "Label added to print queue!", "to Print Queue`",
                  "addToQueueWithToast", "handleLabelClick"):
         assert not any(gone in t for t in texts), gone
     loc_mgr = (ROOT / "static" / "js" / "modules" / "inv_loc_mgr.js").read_text(encoding="utf-8")

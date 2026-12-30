@@ -406,7 +406,7 @@ def test_a_create_that_threw_before_its_request_leaves_create_on_and_unlocked(wi
     wiz.evaluate("() => { window.wizardCommitSuggestedChoices = () => { throw new Error('early'); }; }")
     wiz.evaluate("() => { window.wizardSubmit(); }")
     wiz.wait_for_function("() => wizardState.saving == null")
-    assert _status(wiz) == "Frontend Error: early. Nothing was sent."
+    assert _status(wiz) == "This page hit an error (early), so nothing was sent."
     assert _save_off_and_locked(wiz) == [False, False]
     assert wiz.evaluate("(u) => window.__posts.filter((p) => p.url === u).length", CREATE) == 0
 

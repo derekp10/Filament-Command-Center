@@ -391,12 +391,13 @@ def test_a_save_landing_while_the_next_wizard_loads_leaves_its_save_off(wizard, 
 
 
 def test_a_save_landing_after_the_next_wizards_load_failed_leaves_its_save_off(wizard):  # noqa: F811
-    """R6W2: the same own-session rule over a form that failed to load ("Failed to fetch clone
-    data.", Save off). RED on ddd962e8 at its first step, as the case above."""
+    """R6W2: the same own-session rule over a form that failed to load ("Couldn't copy spool
+    #58…", Save off). RED on ddd962e8 at its first step, as the case above."""
     _hold_first_save_with_a_held_button(wizard)
     wizard.evaluate("() => { window.__answers['/api/spool_details'] = { success: false }; }")
     wizard.evaluate("() => { window.openCloneWizard(58); }")
-    wizard.wait_for_function("() => document.getElementById('wiz-status-msg').innerText === 'Failed to fetch clone data.'")
+    wizard.wait_for_function("() => document.getElementById('wiz-status-msg').innerText === "
+                             "\"Couldn't copy spool #58: close this window and try again.\"")
     assert _off(wizard) is True
     wizard.evaluate("() => window.__answerSave({ success: true, spool_id: 57 })")
     wizard.wait_for_function("() => wizardState.saving == null")

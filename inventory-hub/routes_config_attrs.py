@@ -479,9 +479,9 @@ def api_filament_attributes_add_choice():
     payload = request.get_json(silent=True) or {}
     choice = str(payload.get('choice', '')).strip()
     if not choice:
-        return jsonify({"success": False, "msg": "choice is required"}), 400
+        return jsonify({"success": False, "msg": "Name the tag first."}), 400
     if len(choice) > 80:
-        return jsonify({"success": False, "msg": "choice too long (max 80 chars)"}), 400
+        return jsonify({"success": False, "msg": "That tag is too long: 80 characters at most."}), 400
     res = spoolman_api.update_extra_field_choices('filament', 'filament_attributes', [choice])
     if res.get('success'):
         # Adding a name is the unambiguous statement "I want that tag back", so
@@ -634,9 +634,9 @@ def api_filament_attributes_remove_choice():
     force = bool(payload.get('force'))
     purge = bool(payload.get('purge'))
     if not choice:
-        return jsonify({"success": False, "msg": "choice is required"}), 400
+        return jsonify({"success": False, "msg": "Name the tag first."}), 400
     if len(choice) > 80:
-        return jsonify({"success": False, "msg": "choice too long (max 80 chars)"}), 400
+        return jsonify({"success": False, "msg": "That tag is too long: 80 characters at most."}), 400
 
     sm_url, _ = config_loader.get_api_urls()
     # Pull current field def + filaments.
@@ -649,10 +649,10 @@ def api_filament_attributes_remove_choice():
         return _list_read_refusal("field list", e)
     attr_field = next((f for f in fields if f.get("key") == "filament_attributes"), None)
     if not attr_field:
-        return jsonify({"success": False, "msg": "filament_attributes field not found"})
+        return jsonify({"success": False, "msg": "Spoolman has no tag list yet."})
     current_choices = list(attr_field.get('choices') or [])
     if choice not in current_choices:
-        return jsonify({"success": False, "msg": f"{choice!r} is not a current choice"})
+        return jsonify({"success": False, "msg": f'There is no tag "{choice}".'})
 
     try:
         f_resp = _req.get(f"{sm_url}/api/v1/filament", timeout=20)
@@ -671,7 +671,7 @@ def api_filament_attributes_remove_choice():
     if not raw_fils:
         return jsonify({
             "success": False,
-            "msg": "Spoolman returned 0 filaments — refusing to act on a possibly-transient empty list.",
+            "msg": "Spoolman listed no filaments, so FCC changed nothing. Try again in a moment.",
         })
 
     users = []  # [(fid, attrs)]
@@ -752,16 +752,15 @@ def api_filament_attributes_remove_choice():
     if not new_choices:
         return jsonify({
             "success": False,
-            "msg": (f"{choice!r} is the last remaining choice. Spoolman cannot store a "
-                    f"choice field with an empty option list, so purging it would leave "
-                    f"the schema missing. Hide it instead, or add another choice first."),
+            "msg": (f'"{choice}" is the last tag, and Spoolman can\'t keep an empty tag list. '
+                    "Add another tag first, or leave this one hidden."),
         })
 
     if not _MIGRATION_LOCK.acquire(False):
         return jsonify({
             "success": False,
-            "msg": "Another filament-attribute schema migration is already running. "
-                   "Wait for it to finish — starting a second one can corrupt the first.",
+            "msg": "FCC is still writing the tags back from the last change. "
+                   "Try again once it says it is done.",
         }), 409
     snap_path = None
     try:
@@ -894,7 +893,7 @@ def api_filament_attributes_unhide_choice():
     payload = request.get_json(silent=True) or {}
     choice = str(payload.get('choice', '')).strip()
     if not choice:
-        return jsonify({"success": False, "msg": "choice is required"}), 400
+        return jsonify({"success": False, "msg": "Name the tag first."}), 400
     hidden = attr_migration.unhide_choice(choice)
     state.add_log_entry(
         f"🏷️ Filament Attributes: un-hid choice {state.esc(choice)!r}.", "INFO", "00ccff"
@@ -951,7 +950,7 @@ def api_filament_attributes_sweep_unused():
         return _list_read_refusal("field list", e)
     attr_field = next((f for f in fields if f.get("key") == "filament_attributes"), None)
     if not attr_field:
-        return jsonify({"success": False, "msg": "filament_attributes field not found"})
+        return jsonify({"success": False, "msg": "Spoolman has no tag list yet."})
     current_choices = list(attr_field.get('choices') or [])
 
     try:
@@ -969,7 +968,7 @@ def api_filament_attributes_sweep_unused():
     if not raw_fils:
         return jsonify({
             "success": False,
-            "msg": "Spoolman returned 0 filaments — refusing to compute usage from a possibly-transient empty list.",
+            "msg": "Spoolman listed no filaments, so FCC can't tell which tags are unused. Try again in a moment.",
         })
 
     usage = {c: 0 for c in current_choices}
@@ -1017,16 +1016,15 @@ def api_filament_attributes_sweep_unused():
     if not new_choices:
         return jsonify({
             "success": False,
-            "msg": ("That would sweep every remaining choice. Spoolman cannot store a "
-                    "choice field with an empty option list, so the field would be left "
-                    "missing. Keep at least one choice, or hide them instead."),
+            "msg": ("Those are all the tags there are, and Spoolman can't keep an empty tag "
+                    "list. Keep at least one."),
         })
 
     if not _MIGRATION_LOCK.acquire(False):
         return jsonify({
             "success": False,
-            "msg": "Another filament-attribute schema migration is already running. "
-                   "Wait for it to finish — starting a second one can corrupt the first.",
+            "msg": "FCC is still writing the tags back from the last change. "
+                   "Try again once it says it is done.",
         }), 409
     snap_path = None
     try:

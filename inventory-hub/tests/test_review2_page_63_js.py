@@ -666,5 +666,5 @@ def test_a_total_of_0_g_learned_from_a_refusal_says_so_at_enter(wo2):
     toasts = _toasts(page)
     assert any("#6's total weight is 0 g in Spoolman: set its total in Edit Spool first, then weigh it" in t
                for t in toasts), toasts
-    assert not any("Could not compute used weight" in t for t in toasts), toasts
+    assert not any("couldn't work out the used weight" in t for t in toasts), toasts
     assert len(_updates(page)) == 1

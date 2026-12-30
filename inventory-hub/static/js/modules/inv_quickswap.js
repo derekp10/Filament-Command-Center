@@ -26,6 +26,13 @@
         .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
+    // A press whose answer never came, or couldn't be read: it may have landed.
+    const _noAnswer = (whether, check, e) => {
+        const words = window.fccNoAnswer(whether, check, e);
+        showToast(`⚠️ ${words}`, 'error', 7000);
+        if (window.logClientEvent) window.logClientEvent(`⚠️ ${_escapeHtml(words)}`, 'ERROR');
+    };
+
     // Group 42.5c — a single-slot box (a PolyDryer) is bound to a head because
     // its own spool is loaded there (the Group 20.2 lifecycle), not as a feed.
     // Derek's "is it attached?" (2026-09-12) is answered on its grid header:
@@ -70,7 +77,10 @@
                 // Either way the grid repaints, so it never keeps offering a stale Unbind.
                 if (window.renderQuickSwapSection && currentLoc) window.renderQuickSwapSection(currentLoc);
             })
-            .catch(() => showToast('Unbind — network error', 'error', 7000));
+            .catch((e) => {
+                _noAnswer(`${box} was detached from ${head}`, 'The grid shows what FCC has.', e);
+                if (window.renderQuickSwapSection && currentLoc) window.renderQuickSwapSection(currentLoc);
+            });
     };
 
     const resolvePrinterNameForToolhead = (toolheadId, printerMap) => {
@@ -901,17 +911,9 @@
         });
     };
 
-    // Group 39.8 — read an answer that may not be JSON (a proxy's HTML error
-    // page): `r.json()` threw, and the catch toasted "network error" for a
-    // server that did answer. Now it reads "server answered 502".
-    const _readAnswer = async (r) => {
-        const text = await r.text();
-        try {
-            return { ok: r.ok, body: JSON.parse(text) };
-        } catch (_) {
-            return { ok: false, body: { action: 'http_error', error: `server answered ${r.status}` } };
-        }
-    };
+    // Group 39.8: an answer that isn't JSON (a proxy's error page) throws here, and _noAnswer
+    // says it couldn't be read: what it was the answer to may have landed.
+    const _readAnswer = async (r) => ({ ok: r.ok, body: await r.json() });
 
     const performSwap = (opts, stateInfo = null, prior = []) => {
         const sent = _headsShown(prior, stateInfo, opts.toolhead);
@@ -952,11 +954,8 @@
             })
             .catch(e => {
                 console.error(e);
-                showToast('Quick-swap — network error', 'error', 7000);
-                if (window.logClientEvent) window.logClientEvent(
-                    `❌ Quick-swap network error: ${_escapeHtml(e && e.message ? e.message : 'connection failed')}`,
-                    'ERROR'
-                );
+                _noAnswer(`${opts.box} slot ${opts.slot} was loaded into ${opts.toolhead}`, `Look at what ${opts.toolhead} holds before you press it again.`, e);
+                _refreshAfterMove();
             });
     };
 
@@ -1019,11 +1018,8 @@
             })
             .catch(e => {
                 console.error(e);
-                showToast('Return — network error', 'error', 7000);
-                if (window.logClientEvent) window.logClientEvent(
-                    `❌ Return network error: ${_escapeHtml(e && e.message ? e.message : 'connection failed')}`,
-                    'ERROR'
-                );
+                _noAnswer(`the spool on ${opts.toolhead} was returned`, `Look at what ${opts.toolhead} holds before you press it again.`, e);
+                _refreshAfterReturn(ctx);
             });
     };
 
@@ -1179,11 +1175,8 @@
                 .catch(e => {
                     idle();
                     console.error(e);
-                    showToast('Deposit — network error', 'error', 7000);
-                    if (window.logClientEvent) window.logClientEvent(
-                        `❌ Deposit network error: ${_escapeHtml(e && e.message ? e.message : 'connection failed')}`,
-                        'ERROR'
-                    );
+                    _noAnswer(`the spool went into ${box} slot ${slot}`, 'The grid shows what FCC has: look before you press it again.', e);
+                    _refreshAfterMove();
                 });
         };
         const spoolLine = `<div class="text-warning fw-bold mb-2" style="font-size:1rem;">Spool: ${_escapeHtml(bsDisplay)}</div>`;
@@ -1528,10 +1521,11 @@
                 else _confirmReturn(ctx, body, { box: body.box, slot: body.slot });
             })
             .catch(e => {
+                // Only its plan was asked for.
                 console.error(e);
-                showToast('Return — network error', 'error', 7000);
-                if (window.logClientEvent) window.logClientEvent(
-                    `❌ Return network error: ${_escapeHtml(e && e.message ? e.message : 'connection failed')}`, 'ERROR');
+                const words = `${window.fccAnswerLost(e)}, so nothing was returned. Try again in a moment.`;
+                showToast(`⚠️ ${words}`, 'error', 7000);
+                if (window.logClientEvent) window.logClientEvent(`⚠️ ${_escapeHtml(words)}`, 'ERROR');
             });
     };
 
@@ -1781,11 +1775,7 @@
             })
             .catch(e => {
                 console.error(e);
-                showToast('Bind — network error', 'error', 7000);
-                if (window.logClientEvent) window.logClientEvent(
-                    `❌ Bind network error: ${_escapeHtml(e && e.message ? e.message : 'connection failed')}`,
-                    'ERROR'
-                );
+                _noAnswer(`${pick.box} slot ${pick.slot} feeds ${th} now`, 'Open the list again to see.', e);
             });
     };
 
@@ -1820,11 +1810,7 @@
             })
             .catch(e => {
                 console.error(e);
-                showToast('Unbind — network error', 'error', 7000);
-                if (window.logClientEvent) window.logClientEvent(
-                    `❌ Unbind network error: ${_escapeHtml(e && e.message ? e.message : 'connection failed')}`,
-                    'ERROR'
-                );
+                _noAnswer(`${pick.box} slot ${pick.slot} was unlinked`, 'Open the list again to see.', e);
             });
     };
 

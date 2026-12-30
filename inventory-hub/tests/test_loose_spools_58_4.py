@@ -246,7 +246,7 @@ def test_a_location_with_no_row_is_included():
     """FCC can't say what that is, so it is shown, as Spoolman spells it."""
     body = _ask(_Spoolman([_wire(1, "Old Shelf"), _wire(2, "OLD SHELF")])).get_json()
     assert body["places"] == [{
-        "id": "Old Shelf", "name": "Old Shelf", "type": "",
+        "id": "Old Shelf", "name": "Old Shelf", "type": "", "listed": False,
         "spools": body["places"][0]["spools"],
     }]
     assert [s["id"] for s in body["places"][0]["spools"]] == [1, 2]

@@ -639,8 +639,8 @@ def test_prusament_matched_overlay_updates_spool_weights(page, base_url, reset_d
         "spool_weight": {
             "updates": {"initial_weight": 1000.0, "spool_weight": 201.0},
             "rows": [
-                {"key": "initial_weight", "label": "Total (net)", "current": 900, "scanned": 1000},
-                {"key": "spool_weight", "label": "Empty spool (tare)", "current": None, "scanned": 201},
+                {"key": "initial_weight", "label": "Filament when full", "current": 900, "scanned": 1000},
+                {"key": "spool_weight", "label": "Empty spool", "current": None, "scanned": 201},
             ],
             "used": 300,
             "remaining": {"current": 600, "new": 700},
@@ -667,7 +667,7 @@ def test_prusament_matched_overlay_updates_spool_weights(page, base_url, reset_d
     page.evaluate(f"processScan({json.dumps(url)}, 'barcode')")
     overlay = page.locator("#fcc-prusament-matched-overlay")
     expect(overlay).to_be_visible(timeout=6000)
-    expect(overlay).to_contain_text("Total (net)")
+    expect(overlay).to_contain_text("Filament when full")
     expect(overlay).to_contain_text("700g")   # recomputed remaining, used kept
     overlay.locator("#pm-update-weights").click()
     expect(overlay).to_be_hidden(timeout=6000)

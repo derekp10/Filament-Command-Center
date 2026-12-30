@@ -912,8 +912,7 @@ window.commitBulkMove = () => {
     // Skip reasons are produced by logic.plan_bulk_move; the icons are cosmetic
     // and an unknown reason still renders with the neutral fallback.
     const _REASON_ICON = {
-        'deployed to a live toolhead': '👻',
-        'loaded in a toolhead slot': '🖨️',
+        'loaded on a toolhead': '🖨️',
         'in the scan buffer': '📥',
         'archived': '🗄️',
     };
@@ -2518,7 +2517,7 @@ window.commitBulkMove = () => {
     // Past the timeout the server may well still be parking. Only for no answer: an
     // exception after a park landed must not read as this.
     const _parkNotAnswered = () => {
-        const msg = "FCC didn't answer, so the park may not have finished. Check the Activity Log before moving anything.";
+        const msg = "FCC didn't answer, so the spools may not all have moved. Check the Activity Log before moving anything.";
         _parkRefused(msg);
         if (window.logClientEvent) window.logClientEvent(`⚠️ ${msg}`, 'WARNING');   // log-text-ok: constant words
         if (typeof updateLogState === 'function') updateLogState(true);
@@ -3000,7 +2999,7 @@ window.promptPrusamentMatched = (res, readAt = Date.now()) => {
                     <span><span style="color:#adb5bd;">${esc(c.current)}°C</span> &rarr; <span class="text-info fw-bold">${esc(c.scanned)}°C</span></span>
                 </div>`).join('')}
             ${editingThis ? `<div class="text-warning small mt-1">⚠️ ${esc(heldWords)}</div>`
-                : `<button id="pm-update-temps" class="btn btn-sm btn-warning w-100 mt-2">Update to Prusament's spec</button>`}
+                : `<button id="pm-update-temps" class="btn btn-sm btn-warning w-100 mt-2">Use Prusament's temperatures</button>`}
         </div>` : '';
 
     // L200 — spool weight-field corrections (total / tare), confirm-gated. Since Group
@@ -3174,7 +3173,7 @@ window.promptPrusamentMatched = (res, readAt = Date.now()) => {
             body: JSON.stringify({ id: fid, data }),
         }).then(r => r.json()).then(d => {
             if (d && d.success) {
-                showToast(`🌡️ Updated ${conflicts.length} temp(s) on ${name} to Prusament's spec`, 'success', 4000);
+                showToast(`🌡️ ${name} has Prusament's temperatures now`, 'success', 4000);
                 const section = ov.querySelector('#pm-temp-section');
                 if (section && ov.querySelector('#pm-update-weights')) {
                     if (pointer) shield();
@@ -3184,14 +3183,15 @@ window.promptPrusamentMatched = (res, readAt = Date.now()) => {
                     close();
                 }
             } else {
-                showToast((d && d.msg) || 'Temp update rejected', 'error', 7000);
+                showToast((d && d.msg) || "The temperatures weren't changed: Spoolman refused it.", 'error', 7000);
                 updateBtn.disabled = false;
-                updateBtn.textContent = "Update to Prusament's spec";
+                updateBtn.textContent = "Use Prusament's temperatures";
             }
-        }).catch(() => {
-            showToast('Temp update failed (network)', 'error', 7000);
+        }).catch((e) => {
+            showToast(window.fccNoAnswer('the temperatures were changed',
+                ov.isConnected ? 'Press it again: it sends them again.' : 'Open the filament to see.', e), 'error', 7000);
             updateBtn.disabled = false;
-            updateBtn.textContent = "Update to Prusament's spec";
+            updateBtn.textContent = "Use Prusament's temperatures";
         });
     };
 
@@ -3343,7 +3343,7 @@ window.promptPrusamentMatched = (res, readAt = Date.now()) => {
                     // total, empty weight or used grams are no longer what this window
                     // showed (Group 66.10), or it holds them already. Not an error: say why
                     // and leave the button off, a new scan shows the spool as it is now.
-                    const msg = named(d.msg || 'Weight update not applied');
+                    const msg = named(d.msg || "The weights weren't changed.");
                     showToast(msg, 'warning', 8000);
                     sayOnWeights(msg, 'warning');
                     // The server writes no Activity Log line for these but `changed` (its answer
@@ -3360,7 +3360,7 @@ window.promptPrusamentMatched = (res, readAt = Date.now()) => {
                         holdOn();
                     }
                 } else {
-                    const msg = named((d && (d.msg || d.error)) || 'Weight update rejected');
+                    const msg = named((d && (d.msg || d.error)) || "The weights weren't changed.");
                     showToast(msg, 'error', 7000);
                     sayOnWeights(msg, 'error');
                     // The check of the review's fixes (E9): an error the server logged nothing of
@@ -3655,7 +3655,7 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
             if (openQuestion.flash) openQuestion.flash(
                 'Ignored a second read of Cancel: it answered the question before this one. Scan it again in a moment to cancel this one.');
             if (window.logClientEvent) window.logClientEvent(
-                `ℹ️ A second read of CMD:CANCEL was ignored, so "${escLog(openQuestion.title)}" stays open: the first read answered the question before it`, 'INFO');
+                `ℹ️ A second read of the Cancel QR was ignored, so "${escLog(openQuestion.title)}" stays open: the first read answered the question before it`, 'INFO');
             unread();
             return;
         }
@@ -3725,7 +3725,7 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
     const staleCancel = /CMD:CANCEL:\S/.test(upper);
     const secondCancel = upper === 'CMD:CANCEL' && (capturedAt || Date.now()) - _questionCancelledAt < LOC_REPEAT_MS;
     if ((staleCancel || secondCancel) && (state.auditActive || state.bulkMoveActive)) {
-        const said = staleCancel ? 'That cancel QR belongs to a dialog that has closed — ignored' : 'Ignored a second read of CMD:CANCEL';
+        const said = staleCancel ? 'That cancel QR belongs to a dialog that has closed — ignored' : 'Ignored a second read of the Cancel QR';
         showToast(said, 'info', 4000);
         if (window.logClientEvent) window.logClientEvent(`ℹ️ Scan "${escLog(text)}" ignored: ${said}`, 'INFO');   // log-text-ok: constant words
         return;
@@ -4161,7 +4161,7 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                     // L271 Phase 5: Wall Shelf/Row are structural grouping nodes —
                     // never seat spools on them (keep the buffer so the user can rescan).
                     if (locType === 'wall shelf' || locType === 'row') {
-                        showToast("That's a structural Wall Shelf/Row node — it can't hold spools. Scan a section or box instead.", "warning", 7000);
+                        showToast("A Wall Shelf or a Row only groups places, so no spool goes there. Scan a section or a box instead.", "warning", 7000);
                         state.lastScannedLoc = null;
                         return;
                     }
@@ -4193,7 +4193,8 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
                     const singleOccupancy = isSingleSpoolType || (maxSpools > 0 && maxSpools <= 1);
                     if (singleOccupancy && state.heldSpools.length > 1) {
                         const top = state.heldSpools[0];
-                        showToast(`Toolhead holds 1 spool — assigning #${top.id}; ${state.heldSpools.length - 1} stays in buffer`, "info", 5000);
+                        const rest = state.heldSpools.length - 1;
+                        showToast(`${res.id} holds one spool: #${top.id} goes there, and the other ${rest === 1 ? 'one stays' : `${rest} stay`} in your buffer.`, "info", 5000);
                         performContextAssign(res.id, null, false, [top.id]);
                     } else {
                         performContextAssign(res.id);
@@ -4300,7 +4301,7 @@ const processScan = (text, source = 'keyboard', capturedAt = null, weighRead = n
             } else if (res.type === 'prusament_matched') {
                 // Matched an existing spool: the backend already backfilled blank
                 // temps. The overlay summarizes that, resolves any differing-temp
-                // conflicts (Update to Prusament's spec), and offers queue-label.
+                // conflicts (Use Prusament's temperatures), and offers queue-label.
                 if (res.status === 'error') {
                     showToast(res.msg || 'Prusament temp backfill failed', 'error', 7000);
                 } else if (typeof window.promptPrusamentMatched === 'function') {
@@ -4520,14 +4521,14 @@ const performContextAssign = (tid, slot = null, confirmedHeads = [], spoolIdsOve
         // "⏳ Checking XL…" while the chain asked the printer).
         const filling = (payload.slot != null && payload.slot !== '') ? payload.slot : payload.picked_slot;
         setProcessing(true, { label: window.printerLabelForTarget ? window.printerLabelForTarget(tid, filling) : null });
-        // Only a request that got no answer says "failed": an exception in the
-        // success handling below follows a move that landed, so it goes to the
-        // console (as it always did) and never toasts a failure over it.
+        // Only for a request that got no answer: an exception in the success handling
+        // below follows a move that landed, so it goes to the console (as it always did)
+        // and never toasts a failure over it. The move may have landed.
         const noAnswer = (e) => {
             setProcessing(false);
-            showToast(`❌ Assign to ${tid} failed: ${(e && e.message) || 'network error'} — check the Activity Log`, 'error', 7000);
-            if (window.logClientEvent) window.logClientEvent(
-                `❌ Assign to ${(window.escHtml || String)(tid)} got no answer: ${(window.escHtml || String)((e && e.message) || 'network error')}`, 'ERROR');
+            const words = window.fccNoAnswer(`the move to ${tid} went through`, 'Check the Activity Log before you try again.', e);
+            showToast(`⚠️ ${words}`, 'error', 7000);
+            if (window.logClientEvent) window.logClientEvent(`⚠️ ${(window.escHtml || String)(words)}`, 'ERROR');
             end('failed');
         };
         // A question the user cancelled moved nothing; a replaced one, or one

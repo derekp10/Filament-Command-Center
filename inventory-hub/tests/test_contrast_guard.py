@@ -1870,8 +1870,8 @@ def test_edit_spools_list_of_prusaments_weights_is_readable(page: Page, base_url
                      "blocked": "It has no total on record, so FCC can't tell how much is left on it."}}
     weights = {"success": True, "offer": {
         "updates": {"initial_weight": 1012.0, "spool_weight": 186.0},
-        "rows": [{"key": "initial_weight", "label": "Total (net)", "current": 1000.0, "scanned": 1012.0, "from": "spool"},
-                 {"key": "spool_weight", "label": "Empty spool (tare)", "current": 193.0, "scanned": 186.0,
+        "rows": [{"key": "initial_weight", "label": "Filament when full", "current": 1000.0, "scanned": 1012.0, "from": "spool"},
+                 {"key": "spool_weight", "label": "Empty spool", "current": 193.0, "scanned": 186.0,
                   "from": "filament"}],
         "used": 100.0, "remaining": {"current": 900.0, "new": 912.0}, "blocked": None, "keep": keep}}
     box = _prusament_list_open(page, base_url, weights)
@@ -1971,7 +1971,7 @@ def test_the_dashboards_prusament_keeps_are_readable(page: Page, base_url: str):
            "filament_name": "Prusament PLA Galaxy Black", "filled": [], "conflicts": [],
            "spool_weight": {
                "updates": {"initial_weight": 1065.0},
-               "rows": [{"key": "initial_weight", "label": "Total (net)", "current": 1000.0, "scanned": 1065.0,
+               "rows": [{"key": "initial_weight", "label": "Filament when full", "current": 1000.0, "scanned": 1065.0,
                          "from": "spool"}],
                "used": 300.0, "remaining": {"current": 700.0, "new": 765.0}, "blocked": None,
                "keep": {"default": "used", "weighed": None,

@@ -208,7 +208,7 @@ ${P} .fcc-loose-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px
         const name = String(place.name == null ? '' : place.name);
         const named = name && name !== id ? `<span class="fcc-loose-place-name">${esc(name)}</span>` : '';
         const type = String(place.type == null ? '' : place.type);
-        const tag = `<span class="fcc-loose-tag">${esc(type || 'not in Locations')}</span>`;
+        const tag = `<span class="fcc-loose-tag">${esc(type || (place.listed ? 'no Type' : 'not in Locations'))}</span>`;
         return `<div class="fcc-loose-place" data-loose-place="${esc(id)}">
                 <span>${esc(id)}</span>${named}${tag}<span class="fcc-loose-count">${spools.length}</span>
             </div>${spools.map((s) => _rowHtml(place, s, audit)).join('')}`;
@@ -267,8 +267,9 @@ ${P} .fcc-loose-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px
         }
         if (!handle.element || !handle.element.isConnected) return;   // closed or reopened meanwhile
         if (data && data.read_ok === false) {
-            _showFailure(handle, "Spoolman didn't answer",
-                "FCC couldn't read your spools, so it can't tell which are loose right now. This is not an empty list.",
+            const places = data.unread === 'places';
+            _showFailure(handle, places ? "FCC couldn't read its list of places" : "Spoolman didn't answer",
+                `${places ? 'Without it FCC' : "FCC couldn't read your spools, so it"} can't tell which ${places ? 'spools ' : ''}are loose right now. This is not an empty list.`,
                 data.read_error);
             return;
         }
