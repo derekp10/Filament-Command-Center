@@ -190,7 +190,7 @@ def test_a_filament_search_row_shows_no_badge(tmp_path):
     res = _js(tmp_path, """
 return { html: card({ id: 5, type: 'filament', display: 'x', details: { brand: 'y' } }, 'search') };
 """)
-    assert "Filament Template" in res["html"] and "❓" not in res["html"]
+    assert "</i> Filament</span>" in res["html"] and "❓" not in res["html"]
 
 
 # --- the spool window ----------------------------------------------------------------

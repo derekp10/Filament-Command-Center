@@ -2324,6 +2324,7 @@ console.log("🚀 Loaded Module: PRINT LABELS");
                     : ['Its helper prints nothing until it has the new one: set its PC up again, or copy the new token into its settings file.',
                         'Do this when a token was copied somewhere it shouldn\'t be.'],
                 yesLabel: remove ? 'Take it off' : 'Make a new token',
+                arm: true,
             });
             if (!yes) return;
             btn.dataset.lpsBusy = '1';

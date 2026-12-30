@@ -42,7 +42,7 @@ CALLS = [
     ("{ title: 'Load #42 onto HEAD-3?', msg: 'HEAD-3 holds #7.', printing: false, loadLabel: 'Load it instead',"
      " ids: { overlay: 'fcc-head-pick-confirm' }, onConfirm() {}, onCancel() {} }", "printer-picker"),
     ("{ title: 'Park 2 at Unknown?', msg: 'B', printing: true, ids: { overlay: 'fcc-audit-done-question' },"
-     " onConfirm() {}, onCancel() {}, cancelLabel: 'Back to the audit', keepWhole: true }", None),
+     " onConfirm() {}, onCancel() {}, cancelLabel: 'Back to the audit', keepWhole: true }", "audit-done"),
     ("{ title: 'T', msg: 'B', noLoad: true, onConfirm() {}, onStore() {},"
      " ids: { overlay: 'q', yes: 'y', no: 'n', store: 's' } }", None),
 ]
@@ -231,4 +231,5 @@ def test_a_corner_help_button_is_the_help_its_overlay_has(tmp_path):
     assert re.findall(r'data-fcc-help="([^"]+)"', res["source"]) == ["printer-picker"]
     for html in (res["swap"], res["source"]):
         assert html.startswith('<button type="button" class="fcc-help-btn fcc-help-corner"') and "aria-label=" in html, html
-    assert res["done"] == "" and res["none"] == ""
+    assert re.findall(r'data-fcc-help="([^"]+)"', res["done"]) == ["audit-done"]     # Group 73
+    assert res["none"] == ""

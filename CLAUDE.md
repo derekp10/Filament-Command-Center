@@ -78,7 +78,7 @@ Most tasks touch two to four of these. `grep -n "^## " .claude/rules/*.md` lists
 **The page**
 - A window over another goes through `window.mountOverlay()`, never a `Swal.fire()` inside a Swal; `#confirmModal`, `#safetyModal` and `#actionModal` only through `requestConfirmation`, `promptSafety` and `promptAction`. A question holds scans while it is up (`window.fccHoldScans`), or closes for one.
 - **A scanner is a keyboard.** Before acting on an Enter ask `window.enterIsAScan()`, before taking a character `window.scanIsArriving()`; a box a label may be scanned into has `installFieldScanCapture`, a box for a weight the class `fcc-weight-box` instead.
-- **A double click's second press** lands on what a closing window uncovers: a button that closes its own window uses `window.fccClosingClick`, and a question's yes waits (`window.armedClick`). A window that opens on a button that prints or writes ignores the key that opened it (`window.fccQuietKey`).
+- **A double click's second press** lands on what a closing window uncovers. A window that goes as the press is handled shields it by itself; one that goes once FCC has answered calls `window.fccShieldNextPress()`, and a question's yes waits (`window.armedClick`). A window that opens on a button that prints or writes ignores the key that opened it (`window.fccQuietKey`).
 - Outside text goes into HTML through `window.escHtml`, and into an inline handler through `SpoolCardBuilder.jsArg`.
 - **A form sends only what the person changed,** and a clear only for a box they emptied. A save with no answer says FCC can't tell, never "not saved".
 - A spool's QR on the screen is `window.fccSpoolCardQr(id)`, never `ID:<id>`: that says its printed label was read.

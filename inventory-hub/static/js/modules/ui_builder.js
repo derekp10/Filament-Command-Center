@@ -172,7 +172,7 @@ const SpoolCardBuilder = {
                 // Add top-right fast-actions
                 navActionsHTML = `
                     <div class="d-flex gap-3 align-items-center" style="z-index: 10; margin-right: 5px;">
-                        ${!isFil && window.processScan ? `<div class="fcc-card-action-btn" onclick="event.stopPropagation(); processScan(${jsArg(`ID:${item.id}`)}, 'search')" title="Add to Buffer/Manage">📥</div>` : ''}
+                        ${!isFil && window.processScan ? `<div class="fcc-card-action-btn" onclick="event.stopPropagation(); processScan(${jsArg(`ID:${item.id}`)}, 'search')" title="Put it in your scan buffer">📥</div>` : ''}
                         <div class="fcc-card-action-btn" onclick="event.stopPropagation(); ${isFil ? `openFilamentDetails(${item.id})` : `openSpoolDetails(${item.id})`}" title="View Details">🔍</div>
                         ${!isFil ? `<div class="fcc-card-action-btn" onclick="event.stopPropagation(); window.openEditWizard(${item.id});" title="Edit Spool">✏️</div>` : ''}
                         ${window.labelPrintPress ? `<div class="fcc-card-action-btn" onclick="event.stopPropagation(); window.labelPrintPress({ id: ${item.id}, type: ${jsArg(isFil ? 'filament' : 'spool')}, display: ${queueDisplay} });" title="${_fccLabelPrintTitle()}">🖨️</div>` : ''}
@@ -183,7 +183,7 @@ const SpoolCardBuilder = {
 
             // Standard Location Badge
             if (isFil) {
-                locBadgeHTML = `<span class="badge bg-secondary"><i class="bi bi-box"></i> Filament Template</span>`;
+                locBadgeHTML = `<span class="badge bg-secondary"><i class="bi bi-box"></i> Filament</span>`;
                 item.remaining = '---';
             } else if (item.location) {
                 const badgeClick = `event.stopPropagation(); if(window.openManage) { window.openManage(${jsArg(item.location)}); if(window.SearchEngine && window.SearchEngine.offcanvas){window.SearchEngine.offcanvas.hide();} }`;

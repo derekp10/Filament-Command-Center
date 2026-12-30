@@ -65,7 +65,7 @@ console.log("🚀 Loaded Module: AUDIT FIND");
     // first, at its spot (16 px for a mouse, 40 for a finger).
     const DOUBLE_PRESS_MS = 700;
     const DOUBLE_PRESS_SLOP_PX = { mouse: 16, other: 40 };
-    const HINT = 'Type a name, colour, brand or number.';
+    const HINT = 'Type a name, color, brand or number.';
     let _current = null;
     let _captureOn = false;
 
@@ -171,12 +171,13 @@ ${P} .fcc-find-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px;
         return `<div class="fcc-find-panel" role="dialog" aria-modal="true" aria-labelledby="fcc-find-title" tabindex="-1">
             <div class="fcc-find-head">
                 <div class="fcc-find-title" id="fcc-find-title">🔎 Find a spool</div>
+                ${window.fccHeaderHelpHtml ? window.fccHeaderHelpHtml(OVERLAY_ID) : ''}
                 <button type="button" class="fcc-find-close" data-find-close aria-label="Close">✕</button>
             </div>
-            <div class="fcc-find-sub">A spool here with no label to scan: find it, and pick it. It counts as found here, with no label read.</div>
+            <div class="fcc-find-sub">A spool here with no label to scan: find it, and pick it. It counts as found here, or as an Extra when FCC has it somewhere else.</div>
             <div class="fcc-find-boxline">
                 <input type="text" class="fcc-find-box" data-find-box autocomplete="off" spellcheck="false"
-                       placeholder="${esc(HINT)}" aria-label="Find a spool by its name, colour, brand or number">
+                       placeholder="${esc(HINT)}" aria-label="Find a spool by its name, color, brand or number">
                 <span class="fcc-find-busy" role="status" data-find-busy></span>
             </div>
             <div class="fcc-find-notice" role="alert" data-find-notice hidden></div>
@@ -318,7 +319,7 @@ ${P} .fcc-find-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px;
         const name = _name(r);
         const where = _whereWords(r);
         return `<button type="button" class="fcc-find-row" tabindex="-1" data-find-id="${esc(Number(r.id))}"
-                    title="${esc(`${name} · ${where}. Pick it: found here, no label read`)}">
+                    title="${esc(`${name} · ${where}. Pick it: found here, or an Extra, with no label read`)}">
                 ${_swatch(r)}
                 <span class="fcc-find-main"><span class="fcc-find-name">${esc(name)}</span><span class="fcc-find-where">${esc(where)}</span></span>
                 <span data-find-tag>${_tagHtml(_tagOf(handle, r.id))}</span>
@@ -616,7 +617,7 @@ ${P} .fcc-find-foot { color:#ccc; font-size:var(--fcc-fs-small); margin-top:8px;
         });
         window.registerShortcut({
             id: 'audit-find-enter', scope: 'Find a Spool', keys: ['Enter'],
-            description: 'On a spool: pick it, found here with no label read. In the box: search now.'
+            description: 'On a spool: pick it, found here or an Extra, with no label read. In the box: search now.'
         });
         window.registerShortcut({
             id: 'audit-find-slash', scope: 'Find a Spool', keys: ['/'],

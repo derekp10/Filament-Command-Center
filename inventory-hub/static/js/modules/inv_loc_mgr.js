@@ -89,12 +89,12 @@ window.updateManageTitle = (loc, itemArray = null) => {
     // turned off can still be found and cancelled rather than stranded.
     const bulkEnabled = (window.FCC_BULK_MOVE_ENABLED !== false);
     const moveAllBtn = (window.isHeadOrPrinterType(loc.Type) || (!bulkEnabled && !bulkArmed)) ? '' : (bulkArmed ? `
-        <button class="btn btn-sm btn-info ms-auto" style="white-space:nowrap;"
-                title="A bulk move is already armed — reopen its preview panel"
+        <button class="btn btn-sm btn-info ms-auto" style="white-space:nowrap;" data-bulk-entry
+                title="A bulk move is armed already: show its panel"
                 onclick="window.openBulkMovePanel && window.openBulkMovePanel({ user: true })">
             🔀 Show bulk move
         </button>` : `
-        <button class="btn btn-sm btn-outline-info ms-auto" style="white-space:nowrap;"
+        <button class="btn btn-sm btn-outline-info ms-auto" style="white-space:nowrap;" data-bulk-entry
                 data-bulk-src="${_attr(loc.LocationID)}"
                 title="Move everything from ${_attr(loc.LocationID)} to another location"
                 onclick="window.triggerBulkMove && window.triggerBulkMove(this.dataset.bulkSrc)">
@@ -2426,8 +2426,19 @@ const _syncParentBreadcrumb = () => {
     const v = sel.value;
     if (v === _LOC_PARENT_NONE) { el.textContent = '↳ Top level (no parent)'; return; }
     if (v === _LOC_PARENT_AUTO) {
-        const chain = _locBreadcrumbChain(_locAutoDeriveParent(document.getElementById('edit-id').value || ''));
-        el.textContent = chain ? `↳ Auto: ${chain}` : '↳ Auto: top level (derived from ID)';
+        // Auto with the ID as it was leaves the parent as it is (the server's rule, in
+        // routes_locations.py): the line said the one its ID would give, and Save did
+        // nothing of the kind (Group 73).
+        const id = document.getElementById('edit-id').value;
+        const row = (state.allLocations || []).find((r) => String(r.LocationID) === document.getElementById('edit-original-id').value);
+        if (row && String(row.LocationID) === id && 'parent_id' in row) {
+            const kept = _locUC(row.parent_id);
+            el.textContent = kept ? `↳ Auto: stays in ${_locBreadcrumbChain(kept) || kept} (the ID is as it was)`
+                : '↳ Auto: stays at the top level (the ID is as it was)';
+            return;
+        }
+        const chain = _locBreadcrumbChain(_locAutoDeriveParent(id || ''));
+        el.textContent = chain ? `↳ Auto: ${chain}` : '↳ Auto: top level (from its ID)';
         return;
     }
     const chain = _locBreadcrumbChain(_locUC(v));
@@ -2537,7 +2548,7 @@ const _populateParentSelect = (selfIdUpper, currentParentId) => {
         groups.get(kind).push({ value: r.LocationID, label: r.Name ? `${r.Name} (${r.LocationID})` : r.LocationID });
     });
 
-    let html = `<option value="${_LOC_PARENT_AUTO}">— Auto (derive from ID) —</option>`
+    let html = `<option value="${_LOC_PARENT_AUTO}">— Auto (from its ID) —</option>`
         + `<option value="${_LOC_PARENT_NONE}">— Top level (no parent) —</option>`;
     _LOC_PARENT_KINDS.concat(['Other']).forEach(kind => {
         const items = groups.get(kind);
@@ -2582,6 +2593,7 @@ window.openEdit = (id) => {
     const i = state.allLocations.find(l => l.LocationID == id);
     if (i) {
         modals.locMgrModal.hide();
+        _locEditorTitle('Edit Location');
         document.getElementById('edit-original-id').value = id;
         document.getElementById('edit-id').value = id;
         document.getElementById('edit-name').value = i.Name;
@@ -2597,7 +2609,7 @@ window.openEdit = (id) => {
             && (p.toolheads || []).some((t) => t && String(t.location_id || '').toUpperCase() === idUp));
         const idLocked = ownsHeads || onPrinter;
         idInput.readOnly = idLocked;
-        idInput.title = idLocked ? "This ID is fixed: toolheads and loaded spools are keyed by it — edit the Name instead" : '';
+        idInput.title = idLocked ? "This ID can't change: its toolheads and the spools on them are filed under it. Change the Friendly Name instead." : '';
         // L271 Phase 5 — data-driven Type dropdown (built-ins + custom) so a
         // custom-typed row keeps its Type on edit.
         _populateTypeSelect(i.Type);
@@ -2628,6 +2640,28 @@ window.openEdit = (id) => {
 };
 
 window.closeEdit = () => { modals.locModal.hide(); modals.locMgrModal.show(); };
+
+// Group 73: the window is the same one for a new place and for an old one.
+const _locEditorTitle = (words) => {
+    const el = document.getElementById('locModalTitle');
+    if (el) el.textContent = words;
+};
+// However it closes, the Location List comes back: Escape and a click outside are Bootstrap's own
+// way out and left the page bare, where Cancel, ✕ and a save bring the list. Nothing else closes
+// it. The second press of a double click that closed it is held: it would land on the list's row
+// under it, on a 🗑️ or a ✏️.
+const _installLocEditorWayBack = () => {
+    const el = document.getElementById('locModal');
+    if (!el || el._fccWayBack) return;
+    el._fccWayBack = true;
+    el.addEventListener('hide.bs.modal', (e) => {
+        if (e.target !== el) return;
+        if (window.fccShieldNextPress) window.fccShieldNextPress();
+        setTimeout(() => { if (!el.classList.contains('show')) modals.locMgrModal.show(); }, 0);
+    });
+};
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', _installLocEditorWayBack);
+else _installLocEditorWayBack();
 
 const _LOC_ID_REFUSED_WORDS = 'A Location ID can\'t have \' " < or > in it. Use letters, numbers, spaces, - or _.';
 // One save at a time: a double Enter (or click) used to POST twice, and the
@@ -2680,8 +2714,7 @@ window.saveLocation = () => {
         body: JSON.stringify({ old_id: document.getElementById('edit-original-id').value, new_data })
     })
         .then(async r => {
-            let body = {};
-            try { body = await r.json(); } catch (_) { /* non-JSON */ }
+            const body = (await r.json()) || {};      // an error page: the catch below
             if (!r.ok || body.success === false) {
                 // Keep the modal open so the user can correct the parent/id.
                 const msg = body.error || `Save failed (HTTP ${r.status})`;
@@ -2698,7 +2731,8 @@ window.saveLocation = () => {
             if (_isPrinterTopologyType(new_data.Type) || (_oldRow && _isPrinterTopologyType(_oldRow.Type))) _announcePrinterMapChange();
         })
         .catch(e => {
-            const msg = 'Save failed: ' + (e && e.message ? e.message : e);
+            console.error(e);
+            const msg = window.fccNoAnswer(`${new_data.LocationID} was saved`, 'Look in the Location List before you save it again.', e);
             if (typeof showToast === 'function') showToast(msg, 'error', 7000); else alert(msg);
         })
         .finally(() => { _locSaveInFlight = false; });
@@ -2945,6 +2979,7 @@ let _locCreateParentId = '';
 // pre-seeded under that row with inferred Type/Max + a suggested editable id.
 const _openLocModalForCreate = ({ parentId, type, max, suggestId }) => {
     modals.locMgrModal.hide();
+    _locEditorTitle('Add Location');
     _locCreateParentId = parentId ? String(parentId) : '';
     document.getElementById('edit-original-id').value = "";
     const idInput = document.getElementById('edit-id');
@@ -3081,13 +3116,14 @@ const _renderParentTreePicker = (rows, selfIdUpper, sel, locModalEl) => {
     let html = `
       <div class="card-header d-flex align-items-center justify-content-between">
         <span class="fw-bold text-info">🌳 Pick a parent location</span>
+        ${window.fccHeaderHelpHtml ? window.fccHeaderHelpHtml('fcc-parent-tree-picker', 'picker').replace('fcc-help-head', 'fcc-help-head me-2') : ''}
         <button type="button" class="btn-close btn-close-white" data-tp="cancel" title="Cancel"></button>
       </div>
       <div class="px-3 pt-2 fcc-tp-flash" role="alert" style="color:#ffc107; min-height:1.5em;"></div>
       <div class="card-body p-0" style="overflow:auto;">
         <div class="list-group list-group-flush">
           <button type="button" class="list-group-item list-group-item-action bg-dark text-light fcc-tp-node" data-tp-val="${escA(_LOC_PARENT_NONE)}">— Top level (no parent) —</button>
-          <button type="button" class="list-group-item list-group-item-action bg-dark text-light fcc-tp-node" data-tp-val="${escA(_LOC_PARENT_AUTO)}">— Auto (derive from ID) —</button>`;
+          <button type="button" class="list-group-item list-group-item-action bg-dark text-light fcc-tp-node" data-tp-val="${escA(_LOC_PARENT_AUTO)}">— Auto (from its ID) —</button>`;
     flat.forEach(({ row, depth }) => {
         const pad = 12 + depth * 20;
         const label = row.Name ? `${row.Name} (${row.LocationID})` : row.LocationID;
@@ -3154,6 +3190,7 @@ const _renderParentTreePicker = (rows, selfIdUpper, sel, locModalEl) => {
             // A scan's Enter is the scan's (Group 61): the accumulator sends it
             // to processScan, which brings it to this picker's question below.
             if (window.enterIsAScan && window.enterIsAScan()) return;
+            if (window.fccEnterOnHelp && window.fccEnterOnHelp(e)) return;      // its ?: the help, never a parent
             // Same class as Group 46.2: this Enter reached the scan accumulator,
             // which submitted any letters typed in the picker as a scan
             // ("Unknown Code"). Picking a node consumes it.
@@ -3187,7 +3224,7 @@ const _renderParentTreePicker = (rows, selfIdUpper, sel, locModalEl) => {
     question = {
         title: 'Pick a parent location',
         element: handle.element,
-        hint: 'Answer the question on screen first: pick a parent (or scan its label), or Cancel',
+        hint: 'Answer the question on screen first: pick a parent (or scan its label), or close the picker with ✕',
         cancel: () => { unregister(); handle.cleanup(); },
         flash,
         route: (text) => {
@@ -3198,7 +3235,7 @@ const _renderParentTreePicker = (rows, selfIdUpper, sel, locModalEl) => {
             const node = nodes().find(n => n.dataset.tpVal !== _LOC_PARENT_NONE && n.dataset.tpVal !== _LOC_PARENT_AUTO
                 && _locUC(n.dataset.tpVal) === id);
             if (!node) {
-                const why = `${id} isn't one of the parents offered here (this location itself, one inside it, or not a place): pick a parent, or Cancel`;
+                const why = `${id} isn't one of the parents offered here (this location itself, one inside it, or not a place): pick a parent, or close the picker with ✕`;
                 flash(why);
                 if (window.showToast) window.showToast(why, 'warning', 7000);
                 // The Activity Log draws its lines as HTML: the scan's text is escaped.
@@ -3284,8 +3321,7 @@ window.deleteLoc = (id) => {
     const req = _deleteLocRequest(id);
     const run = (url) => fetch(url, { method: 'DELETE' })
         .then(async (r) => {
-            let body = {};
-            try { body = await r.json(); } catch (_) { /* non-JSON */ }
+            const body = (await r.json()) || {};      // an error page: the catch below
             // Group 41.3: a toolhead whose printer is printing asks first (the
             // shared confirm), then retries with the flag; it used to be
             // toasted as an error with no way to go on.
@@ -3306,7 +3342,8 @@ window.deleteLoc = (id) => {
             if (_row && _isPrinterTopologyType(_row.Type)) _announcePrinterMapChange();
         })
         .catch((e) => {
-            if (typeof showToast === 'function') showToast('Delete failed: ' + (e && e.message ? e.message : e), 'error', 7000);
+            console.error(e);
+            if (typeof showToast === 'function') showToast(window.fccNoAnswer(`${id} was deleted`, 'Open the Location List again in a moment to see.', e), 'error', 7000);
         })
         .then(fetchLocations);
     return _deletePromptFor(id, req).then((prompt) => requestConfirmation(prompt, () => run(req.url)));

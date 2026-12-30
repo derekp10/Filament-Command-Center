@@ -242,13 +242,26 @@ def test_a_reading_that_set_the_total_tells_the_save_it_was_a_reading(wiz):  # n
     assert body.get("used_based_on") == {"mode": "reading", "scale": True, "derived": True}, body
 
 
-def test_a_total_typed_over_the_readings_is_no_reading(wiz):  # noqa: F811
-    """Guard: the reading's total typed over is the person's figure."""
+def test_a_total_typed_over_the_readings_keeps_what_the_scale_read(wiz):  # noqa: F811
+    """The reading's total typed over is the person's figure, and the 870 g the scale read are
+    still on the spool (Group 73): 30 g used of 900, a reading. Before, the Save recorded 900 g
+    left, and no reading."""
     _open_no_net(wiz, 0.0)
     _weigh_from_scale(wiz, DERIVED)
     wiz.locator("#wiz-spool-initial_weight").fill("900")
     body = _save(wiz, EDIT)
-    assert body["spool_data"].get("initial_weight") == 900, body
+    assert (body["spool_data"].get("initial_weight"), body["spool_data"].get("used_weight")) == (900, 30), body
+    assert body.get("used_based_on") == {"mode": "reading", "scale": True}, body
+
+
+def test_a_used_weight_typed_after_that_total_is_the_persons(wiz):  # noqa: F811
+    """The scale was wrong, say: a full spool of 900 g."""
+    _open_no_net(wiz, 0.0)
+    _weigh_from_scale(wiz, DERIVED)
+    wiz.locator("#wiz-spool-initial_weight").fill("900")
+    wiz.locator("#wiz-spool-used").fill("0")
+    body = _save(wiz, EDIT)
+    assert body["spool_data"].get("initial_weight") == 900 and "used_weight" not in body["spool_data"], body
     assert "used_based_on" not in body, body
 
 

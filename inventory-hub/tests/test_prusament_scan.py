@@ -617,7 +617,7 @@ def test_prusament_matched_scan_overlay_updates_conflicting_temps(page, base_url
     page.evaluate(f"processScan({json.dumps(url)}, 'barcode')")
     overlay = page.locator("#fcc-prusament-matched-overlay")
     expect(overlay).to_be_visible(timeout=6000)
-    expect(overlay).to_contain_text("current spec differs")
+    expect(overlay).to_contain_text("gives other temperatures")
     overlay.locator("#pm-update-temps").click()
     expect(overlay).to_be_hidden(timeout=6000)
 

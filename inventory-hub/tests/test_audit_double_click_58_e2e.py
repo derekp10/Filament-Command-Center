@@ -459,13 +459,15 @@ SKEW = r"""() => {
 
 # Every primary press as the page handled it, one record each, by the page's clock
 # (performance.now()), on the window in the capture phase, ahead of the page's own listeners
-# and out of their reach (Chromium fires a pointerdown on a disabled button too): `down`, when
-# the page handled its pointerdown, and `made`, when the browser made it (its timeStamp); `up`,
-# when the page handled its pointerup; `downDone` and `upDone`, when a task queued at each
-# one's dispatch ran, once the page was done with it (the click comes with the pointerup).
+# and out of their reach (Chromium fires a pointerdown on a disabled button too). FCC's shield
+# listens there too (window.fccHearFirst), so `board` puts these on before the page's own code
+# runs. `down`, when the page handled its pointerdown, and `made`, when the browser made it (its
+# timeStamp); `up`, when the page handled its pointerup; `downDone` and `upDone`, when a task
+# queued at each one's dispatch ran, once the page was done with it (the click comes with the
+# pointerup).
 # Each time is kept as it was taken, never added up: Chromium runs input ahead of other tasks,
 # so the pointerdown's task can run after the pointerup and its click, and a sum counted the
-# click's handling twice (the end check of Group 68, C5). Run before each double click, so
+# click's handling twice (the end check of Group 68, C5). Run again before each double click, so
 # the list holds that double click's presses; the listeners go on once per document.
 PRESSES = r"""() => {
     if (!window.__fccPresses) {
@@ -633,9 +635,18 @@ class Board:
         if came == "failed":
             pytest.fail(words, pytrace=False)
         if came == "skipped":
+            self._put_away()
             pytest.skip(words)
         if came == "went on":
             print(f"note: {words}")
+
+    def _put_away(self):
+        """A second press made too late is a person's next press, and went through: what it opened (the
+        title bar's 🛒 Queue lies under Hide and under the report window's Close at some sizes) comes up
+        in two fades, past the next case's RESET, and that case was red for it (Group 73's run)."""
+        self.page.wait_for_timeout(600)
+        self.page.evaluate(RESET)
+        self.page.wait_for_function("() => !document.querySelector('.modal.show, .offcanvas.show')")
 
     def double_click_over(self, xy, brought, what):
         """A double click whose first press brings `brought` (a selector) under the
@@ -711,6 +722,7 @@ def board(request, browser, base_url, require_server):
     width, height = request.param
     context = browser.new_context(viewport={"width": width, "height": height})
     page = context.new_page()
+    page.add_init_script(f"({PRESSES})()")
     page.set_default_timeout(15_000)
     server = Sweep(page)
     conftest.own_the_buffer(page, [])

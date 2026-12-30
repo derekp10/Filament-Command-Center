@@ -4807,7 +4807,7 @@ def _search_failure_words(e):
     if json_error is not None and isinstance(e, json_error):
         return SEARCH_ANSWER_UNREAD
     if isinstance(e, (requests.exceptions.RequestException, OSError)):
-        return f"Spoolman didn't answer ({e})."
+        return "Spoolman didn't answer."
     return SEARCH_ANSWER_UNREAD
 
 

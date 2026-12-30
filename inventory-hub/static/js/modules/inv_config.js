@@ -12,6 +12,19 @@ console.log("🚀 Loaded Module: CONFIG");
     const _esc = (s) => String(s == null ? '' : s)
         .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;');
+    const _n = (n, what) => `${n} ${what}${Number(n) === 1 ? '' : 's'}`;
+    // A change whose answer never came may have landed: the page says it can't tell (Group 73).
+    const _noAnswer = "FCC didn't answer, so the page can't tell whether that was done. Press Load report again to see what it has.";
+    // A question's own line for a scan it refused: the toast lies under the question.
+    const _flashHtml = '<div data-q-flash role="alert" hidden class="px-3 pb-2" style="color:#ffc107;"></div>';
+    const _flashOn = (root) => (msg) => {
+        const line = root.querySelector('[data-q-flash]');
+        if (line) { line.textContent = msg; line.hidden = !msg; }
+    };
+    // A press that closes its question keeps its double click's second one from what lay under it.
+    const _closes = (fn) => (typeof window.fccClosingClick === 'function' ? window.fccClosingClick(fn) : fn);
+    const _shield = () => { if (typeof window.fccShieldNextPress === 'function') window.fccShieldNextPress(); };
+    window.fccQuestionFlash = { html: _flashHtml, on: _flashOn };      // Settings' import asks with it too
 
     // Group 50.6: a yes that changes many filaments asks here, opening on
     // Cancel (Derek, 2026-10-29: "more resistance on really important
@@ -24,14 +37,19 @@ console.log("🚀 Loaded Module: CONFIG");
     // a pointer's yes shields the press after it (window.fccShieldNextPress). So does its
     // Cancel, wherever it is asked (the review of 70d.1: on a phone the second tap on Cancel
     // changed another label's count).
+    // Its corner ? opens the help written for it (Settings' own; the Queue's ❌ questions
+    // have none, so they draw none).
     const _dangerConfirm = ({ id, title, lines, yesLabel, host: hostId, arm }) => new Promise((resolve) => {
+        const help = typeof window.fccCornerHelpHtml === 'function' ? window.fccCornerHelpHtml(id, 'question') : '';
         const body = `
-            <div style="background:#181818; color:#fff; border:2px solid #dc3545; border-radius:6px;
+            <div style="position:relative; background:#181818; color:#fff; border:2px solid #dc3545; border-radius:6px;
                         width:32.5rem; max-width:92vw; display:flex; flex-direction:column;">
-                <div class="px-3 py-2 fw-bold" style="background:#1a1a1a; border-bottom:1px solid #dc3545; color:#ff8a8a;">${_esc(title)}</div>
+                ${help}
+                <div class="px-3 py-2 fw-bold" style="background:#1a1a1a; border-bottom:1px solid #dc3545; color:#ff8a8a;${help ? ' padding-right:2.5rem !important;' : ''}">${_esc(title)}</div>
                 <div class="px-3 py-2" style="color:rgba(255,255,255,0.85); line-height:1.45;">
                     ${lines.map((l) => `<p class="mb-2">${_esc(l)}</p>`).join('')}
                 </div>
+                ${_flashHtml}
                 <div class="d-flex justify-content-end gap-2 px-3 py-2" style="border-top:1px solid #333;">
                     <button type="button" class="btn btn-sm btn-secondary" data-dc="no">Cancel</button>
                     <button type="button" class="btn btn-sm btn-danger fw-bold" data-dc="yes">${_esc(yesLabel)}</button>
@@ -57,6 +75,15 @@ console.log("🚀 Loaded Module: CONFIG");
             onEscape: () => answer(false),
         });
         if (host) host.addEventListener('hidden.bs.modal', onHostGone);
+        // A scan never acts behind it (Group 73): refused, and said, until it is answered.
+        if (typeof window.fccHoldScans === 'function') {
+            window.fccHoldScans({
+                title, element: handle.element,
+                hint: `Answer the question on screen first: ${yesLabel}, or Cancel`,
+                cancel: () => answer(false),
+                flash: _flashOn(handle.element),
+            });
+        }
         handle.panel.querySelector('[data-dc="no"]').addEventListener('click', (e) => {
             if (e && e.detail && typeof window.fccShieldNextPress === 'function') window.fccShieldNextPress();
             answer(false);
@@ -72,9 +99,28 @@ console.log("🚀 Loaded Module: CONFIG");
     // Group 70b.3: Settings' label printers ask the same way (New token…, Remove…).
     window.settingsDangerConfirm = _dangerConfirm;
 
+    // A label scanned with the keyboard in one of this window's boxes goes on as a scan, and
+    // the box keeps its text (Group 73: in Type a new tag name… the scan's Enter added the
+    // label to Spoolman as a tag). The label printers' boxes have their own (inv_label_print.js).
+    let _captureOn = false;
+    const _captureScans = () => {
+        if (_captureOn || typeof window.installFieldScanCapture !== 'function') return;
+        _captureOn = true;
+        window.installFieldScanCapture({
+            labels: true,
+            match: (el) => !!el && el.tagName === 'INPUT' && ['text', 'number'].includes(el.type)
+                && !!el.closest && !!el.closest('#configModal') && !el.closest('#config-label-printers'),
+        });
+        // Its dropdowns take no letter as type-ahead, so a scan never picks a choice (text_size.js's rule).
+        document.getElementById('configModal').addEventListener('keydown', (e) => {
+            if (e.target.tagName === 'SELECT' && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) e.preventDefault();
+        });
+    };
+
     window.openConfigModal = () => {
         const el = document.getElementById('configModal');
         if (!el) return;
+        _captureScans();
         if (!window.modals) window.modals = {};
         if (!window.modals.configModal) {
             window.modals.configModal = new bootstrap.Modal(el);
@@ -134,6 +180,42 @@ console.log("🚀 Loaded Module: CONFIG");
         return hay.includes(needle);
     };
 
+    // What the filter lets through.
+    const _attrsShown = () => {
+        const needle = (_attrs.filter || '').toLowerCase();
+        return needle ? _attrs.report.filaments.filter(f => _attrsMatchesFilter(f, needle)) : _attrs.report.filaments;
+    };
+    // The filter's part of the table: its rows, how many, and the box that ticks them all. Never
+    // the filter's own box: drawn again at each key, it kept a slower scan as its text, and a fast
+    // one left the list filtered by a box that read empty (Group 73).
+    const _attrsRenderRows = () => {
+        const body = document.getElementById('config-attrs-rows');
+        if (!body || !_attrs.report) return;
+        const shown = _attrsShown();
+        body.innerHTML = shown.map(f => {
+            const checked = _attrs.selected.has(f.id) ? 'checked' : '';
+            // Don't use Bootstrap's text-muted (#6c757d) — sits at ~1.4:1
+            // against our dark backgrounds. Same WCAG-AA-bound contrast pitfall
+            // pinned in inv_printer_status.js / test_contrast_guard.
+            const archived = f.archived ? '<span class="badge bg-dark ms-1" style="color:rgba(255,255,255,0.65);">archived</span>' : '';
+            const attrs = (f.attributes || []).map(a => `<span class="badge bg-info text-dark me-1">${_esc(a)}</span>`).join('') || '<span class="small" style="color:rgba(255,255,255,0.55);">—</span>';
+            return `
+                <tr data-fid="${f.id}">
+                    <td><input type="checkbox" class="config-attrs-row-cb" data-fid="${f.id}" ${checked}></td>
+                    <td><b>#${f.id}</b> ${archived}</td>
+                    <td>${_esc(f.vendor)}</td>
+                    <td>${_esc(f.material)}</td>
+                    <td>${_esc(f.name)}</td>
+                    <td>${attrs}</td>
+                </tr>`;
+        }).join('') || '<tr><td colspan="6" class="text-center small" style="color:rgba(255,255,255,0.6);">no matches</td></tr>';
+        document.getElementById('config-attrs-visible').textContent =
+            `${shown.length}/${_attrs.report.filaments.length} visible${_attrs.filter ? ` for "${_attrs.filter}"` : ''}`;
+        document.getElementById('config-attrs-filter-clear').classList.toggle('d-none', !_attrs.filter);
+        document.getElementById('config-attrs-select-all').checked = shown.length > 0
+            && shown.every(f => _attrs.selected.has(f.id));
+    };
+
     const _attrsRenderTable = () => {
         const host = document.getElementById('config-attrs-results');
         if (!host || !_attrs.report) return;
@@ -141,11 +223,6 @@ console.log("🚀 Loaded Module: CONFIG");
         const hiddenChoices = _attrs.report.hidden_choices || [];
         const affectedRecords = _attrs.report.affected_records || 0;
         const total = filaments.length;
-        const needle = (_attrs.filter || '').toLowerCase();
-        const filteredFilaments = needle
-            ? filaments.filter(f => _attrsMatchesFilter(f, needle))
-            : filaments;
-        const visibleCount = filteredFilaments.length;
         // Choices manager — schema-level. Each chip carries a visible
         // red ✕ button so the "click to remove this tag" affordance is
         // obvious. Background tone of the chip itself scales with usage so
@@ -162,8 +239,8 @@ console.log("🚀 Loaded Module: CONFIG");
         const choiceChips = choices.map(c => {
             const n = counts[c] || 0;
             const usageTitle = n
-                ? `${n} filament(s) carry this tag — removing will strip it from every record`
-                : `unused — safe to remove`;
+                ? `On ${_n(n, 'filament')}`
+                : 'On no filament';
             const chipBg = n ? 'background:#0d6efd; color:#fff;' : 'background:#444; color:#bbb;';
             return `<span class="config-attrs-choice-chip d-inline-flex align-items-center me-2 mb-2"
                           title="${usageTitle}"
@@ -172,7 +249,7 @@ console.log("🚀 Loaded Module: CONFIG");
                 <span class="ms-2" style="opacity:0.85;">${n}</span>
                 <button type="button" class="btn btn-sm config-attrs-rm-choice ms-2 p-0 d-inline-flex align-items-center justify-content-center"
                         data-choice="${_esc(c)}" data-usage="${n}"
-                        title="Remove this tag (strips it from every filament and hides it — reversible)"
+                        title="Take this tag off every filament and hide it. ↩ unhide offers it again, on no filament."
                         style="width:1.125rem; height:1.125rem; line-height:1; background:#dc3545; color:#fff; border:none; border-radius:3px; font-weight:bold;">✕</button>
             </span>`;
         }).join('');
@@ -183,7 +260,7 @@ console.log("🚀 Loaded Module: CONFIG");
         // nothing left to lose on those records.
         const hiddenChips = hiddenChoices.map(c => `
             <span class="config-attrs-hidden-chip d-inline-flex align-items-center me-2 mb-2"
-                  title="Hidden from FCC. Still present in Spoolman's schema."
+                  title="Hidden in FCC, still in Spoolman."
                   style="background:#2b2b2b; color:#999; border:1px dashed #666; padding:0.25rem 0.5rem; border-radius:4px; font-size:0.85rem;">
                 <span class="fw-bold" style="text-decoration:line-through;">${_esc(c)}</span>
                 <button type="button" class="btn btn-sm config-attrs-unhide-choice ms-2 py-0 px-1"
@@ -191,43 +268,24 @@ console.log("🚀 Loaded Module: CONFIG");
                         style="font-size:var(--fcc-fs-label); line-height:1.4; background:#198754; color:#fff; border:none; border-radius:3px;">↩ unhide</button>
                 <button type="button" class="btn btn-sm config-attrs-purge-choice ms-1 py-0 px-1"
                         data-choice="${_esc(c)}"
-                        title="Permanently delete from Spoolman's schema — rewrites every filament that has attributes"
+                        title="Delete it from Spoolman for good: every filament's tags are written again."
                         style="font-size:var(--fcc-fs-label); line-height:1.4; background:#6c757d; color:#fff; border:none; border-radius:3px;">🗑 purge</button>
             </span>`).join('');
         const choiceOpts = choices.map(c => `<option value="${_esc(c)}">${_esc(c)}</option>`).join('');
-        const selVisible = filteredFilaments.filter(f => _attrs.selected.has(f.id)).length;
-        const allVisibleSelectedCls = selVisible === visibleCount && visibleCount > 0 ? 'checked' : '';
-        const rows = filteredFilaments.map(f => {
-            const checked = _attrs.selected.has(f.id) ? 'checked' : '';
-            // Don't use Bootstrap's text-muted (#6c757d) — sits at ~1.4:1
-            // against our dark backgrounds. Same WCAG-AA-bound contrast pitfall
-            // pinned in inv_printer_status.js / test_contrast_guard.
-            const archived = f.archived ? '<span class="badge bg-dark ms-1" style="color:rgba(255,255,255,0.65);">archived</span>' : '';
-            const attrs = (f.attributes || []).map(a => `<span class="badge bg-info text-dark me-1">${_esc(a)}</span>`).join('') || '<span class="small" style="color:rgba(255,255,255,0.55);">—</span>';
-            return `
-                <tr data-fid="${f.id}">
-                    <td><input type="checkbox" class="config-attrs-row-cb" data-fid="${f.id}" ${checked}></td>
-                    <td><b>#${f.id}</b> ${archived}</td>
-                    <td>${_esc(f.vendor)}</td>
-                    <td>${_esc(f.material)}</td>
-                    <td>${_esc(f.name)}</td>
-                    <td>${attrs}</td>
-                </tr>`;
-        }).join('');
         const selCount = _attrs.selected.size;
         host.innerHTML = `
             <!-- SECTION 1: Choices manager (schema-level add/remove). -->
             <div class="p-3 mb-3 border rounded" style="border-color:#0d6efd!important; background:rgba(13,110,253,0.08);">
                 <div class="d-flex justify-content-between align-items-center mb-2">
                     <h6 class="mb-0 text-info fw-bold">🛠 Choices Manager <span class="badge bg-secondary ms-1">${choices.length}</span></h6>
-                    <span class="small" style="color:rgba(255,255,255,0.7);">add a new tag or remove an existing one — propagates to every filament that carries it</span>
+                    <span class="small" style="color:rgba(255,255,255,0.7);">Add a tag, or take one off every filament that has it.</span>
                 </div>
                 <div class="mb-2">${choiceChips || '<i class="small" style="color:rgba(255,255,255,0.6);">(no choices defined yet — add one below)</i>'}</div>
                 ${hiddenChoices.length ? `
                 <div class="mb-2 pt-2" style="border-top:1px dashed #444;">
                     <div class="small mb-1" style="color:rgba(255,255,255,0.6);">
                         Hidden <span class="badge bg-secondary">${hiddenChoices.length}</span>
-                        — removed from FCC but still in Spoolman's schema.
+                        : hidden in FCC, still in Spoolman.
                     </div>
                     ${hiddenChips}
                 </div>` : ''}
@@ -236,7 +294,7 @@ console.log("🚀 Loaded Module: CONFIG");
                            placeholder="Type a new tag name…" autocomplete="off" style="max-width: 280px;">
                     <button class="btn btn-sm btn-success fw-bold" id="config-attrs-add-btn">＋ Add new tag</button>
                     <button class="btn btn-sm btn-outline-warning" id="config-attrs-sweep-btn"
-                            title="Find and remove every tag with zero usage (with confirm). Same logic the boot-time auto-cleanup used to run, now explicit.">🧹 Sweep unused</button>
+                            title="Lists the tags no filament has, to delete them from Spoolman.">🧹 Sweep unused</button>
                 </div>
             </div>
 
@@ -250,8 +308,8 @@ console.log("🚀 Loaded Module: CONFIG");
                     <input type="text" id="config-attrs-filter" class="form-control form-control-sm bg-dark text-white border-secondary"
                            placeholder="🔎 Filter by id / vendor / material / name / attribute…"
                            value="${_esc(_attrs.filter)}" autocomplete="off" style="max-width: 380px;">
-                    <span class="small" style="color:rgba(255,255,255,0.7);">${visibleCount}/${total} visible${needle ? ` for "${_esc(_attrs.filter)}"` : ''}</span>
-                    ${_attrs.filter ? '<button class="btn btn-sm btn-outline-secondary" id="config-attrs-filter-clear">clear</button>' : ''}
+                    <span class="small" id="config-attrs-visible" style="color:rgba(255,255,255,0.7);"></span>
+                    <button type="button" class="btn btn-sm btn-outline-secondary d-none" id="config-attrs-filter-clear">clear</button>
                 </div>
                 <div class="d-flex flex-wrap align-items-center gap-2 mb-2 p-2 rounded" style="background:rgba(0,0,0,0.35);">
                     <span class="small text-warning fw-bold">Apply to <span id="config-attrs-sel-count">${selCount}</span> selected:</span>
@@ -265,7 +323,7 @@ console.log("🚀 Loaded Module: CONFIG");
                     <table class="table table-sm table-dark table-hover align-middle mb-0">
                         <thead>
                             <tr>
-                                <th style="width:32px;"><input type="checkbox" id="config-attrs-select-all" ${allVisibleSelectedCls}></th>
+                                <th style="width:32px;"><input type="checkbox" id="config-attrs-select-all"></th>
                                 <th>ID</th>
                                 <th>Vendor</th>
                                 <th>Material</th>
@@ -273,49 +331,36 @@ console.log("🚀 Loaded Module: CONFIG");
                                 <th>Attributes</th>
                             </tr>
                         </thead>
-                        <tbody>${rows || '<tr><td colspan="6" class="text-center small" style="color:rgba(255,255,255,0.6);">no matches</td></tr>'}</tbody>
+                        <tbody id="config-attrs-rows"></tbody>
                     </table>
                 </div>
             </div>
         `;
 
-        host.querySelectorAll('.config-attrs-row-cb').forEach(cb => {
-            cb.addEventListener('change', (e) => {
-                const fid = parseInt(e.target.dataset.fid, 10);
-                if (e.target.checked) _attrs.selected.add(fid);
-                else _attrs.selected.delete(fid);
-                _attrsUpdateSelCount();
-            });
+        _attrsRenderRows();
+        document.getElementById('config-attrs-rows').addEventListener('change', (e) => {
+            const fid = parseInt(e.target.dataset.fid, 10);
+            if (e.target.checked) _attrs.selected.add(fid);
+            else _attrs.selected.delete(fid);
+            _attrsUpdateSelCount();
         });
-        const selAll = document.getElementById('config-attrs-select-all');
         // Select-all operates on the currently-visible (filtered) rows so
         // the user can narrow with the search box then check-all without
         // accidentally pulling in records they can't see.
-        if (selAll) selAll.addEventListener('change', (e) => {
-            if (e.target.checked) filteredFilaments.forEach(f => _attrs.selected.add(f.id));
-            else filteredFilaments.forEach(f => _attrs.selected.delete(f.id));
-            _attrsRenderTable();
+        document.getElementById('config-attrs-select-all').addEventListener('change', (e) => {
+            _attrsShown().forEach(f => (e.target.checked ? _attrs.selected.add(f.id) : _attrs.selected.delete(f.id)));
+            _attrsRenderRows();
+            _attrsUpdateSelCount();
         });
 
         // Search filter — re-renders on every keystroke. With ~200 rows
         // it's snappy enough not to need a debounce.
         const filterEl = document.getElementById('config-attrs-filter');
-        if (filterEl) {
-            filterEl.addEventListener('input', (e) => {
-                _attrs.filter = e.target.value;
-                _attrsRenderTable();
-                // Restore focus + caret position after the re-render.
-                const after = document.getElementById('config-attrs-filter');
-                if (after) {
-                    after.focus();
-                    after.setSelectionRange(after.value.length, after.value.length);
-                }
-            });
-        }
-        const filterClear = document.getElementById('config-attrs-filter-clear');
-        if (filterClear) filterClear.addEventListener('click', () => {
-            _attrs.filter = '';
-            _attrsRenderTable();
+        filterEl.addEventListener('input', () => { _attrs.filter = filterEl.value; _attrsRenderRows(); });
+        document.getElementById('config-attrs-filter-clear').addEventListener('click', () => {
+            filterEl.value = _attrs.filter = '';
+            _attrsRenderRows();
+            filterEl.focus();
         });
 
         // Bulk add/remove on selected rows.
@@ -323,7 +368,7 @@ console.log("🚀 Loaded Module: CONFIG");
         const apply = (which) => {
             const choice = choiceEl ? choiceEl.value : '';
             if (!choice) {
-                window.showToast && window.showToast('Pick a choice to apply', 'warning', 4000);
+                window.showToast && window.showToast('Pick a tag first', 'warning', 4000);
                 return;
             }
             window.configAttrsBulkApply(which, choice);
@@ -346,7 +391,11 @@ console.log("🚀 Loaded Module: CONFIG");
         };
         if (newBtn) newBtn.addEventListener('click', doAdd);
         if (newInput) newInput.addEventListener('keypress', (e) => {
-            if (e.key === 'Enter') { e.preventDefault(); doAdd(); }
+            if (e.key !== 'Enter') return;
+            // A scan's Enter adds no tag (Group 73): its label goes on as a scan (_captureScans).
+            if (typeof window.enterIsAScan === 'function' && window.enterIsAScan()) return;
+            e.preventDefault();
+            doAdd();
         });
 
         // Schema-side: sweep unused choices.
@@ -371,14 +420,14 @@ console.log("🚀 Loaded Module: CONFIG");
                 // still know the tag leaves every record that carries it.
                 _dangerConfirm({
                     id: 'fcc-attr-remove-confirm',
-                    title: `Remove tag "${c}"?`,
-                    lines: [
-                        usage > 0
-                            ? `It will be stripped from ${usage} filament(s) and hidden from FCC.`
-                            : `No filament currently uses it. It will be hidden from FCC.`,
-                        `Spoolman's schema is NOT modified, and you can unhide it at any time.`,
-                    ],
+                    title: `Remove the tag "${c}"?`,
+                    lines: usage > 0
+                        ? [`It comes off ${_n(usage, 'filament')} and is hidden in FCC.`,
+                            'Spoolman keeps the tag, and ↩ unhide offers it again, but not on those filaments.']
+                        : ['No filament has it. It is hidden in FCC.',
+                            'Spoolman keeps the tag, and ↩ unhide offers it again.'],
                     yesLabel: 'Remove tag',
+                    arm: true,
                 }).then((ok) => { if (ok) window.configAttrsRemoveChoice(c, true); });
             });
         });
@@ -399,16 +448,15 @@ console.log("🚀 Loaded Module: CONFIG");
                 // destructive DELETE + recreate + restore-every-record cycle.
                 _dangerConfirm({
                     id: 'fcc-attr-purge-confirm',
-                    title: `Permanently delete "${c}" from Spoolman's schema?`,
+                    title: `Delete the tag "${c}" from Spoolman?`,
                     lines: [
-                        `Spoolman cannot remove a single option from a choice field, so FCC has to ` +
-                        `delete and recreate the whole field, then rewrite all ${affectedRecords} ` +
-                        `filament(s) that carry attributes.`,
-                        `A recovery snapshot is written to disk first, and failed writes are retried ` +
-                        `and reported by filament id — but this is still the heaviest operation in the app.`,
-                        `Hiding it (already done) costs nothing. Purge only if you need it gone from Spoolman itself.`,
+                        "Spoolman can't drop one tag alone, so FCC sets its tag list up again without it " +
+                        `and writes the tags of ${_n(affectedRecords, 'filament')} back.`,
+                        "It saves a copy on disk first, and names any filament it couldn't write back.",
+                        'Hiding it, already done, is enough for FCC: delete it only when it has to go from Spoolman too.',
                     ],
                     yesLabel: 'Delete it from Spoolman',
+                    arm: true,
                 }).then((ok) => { if (ok) window.configAttrsPurgeChoice(c); });
             });
         });
@@ -436,7 +484,7 @@ console.log("🚀 Loaded Module: CONFIG");
         const renderEntityRow = (label, s) => {
             const errors = Array.isArray(s.errors) ? s.errors : [];
             const moved = mode === 'apply' ? (s.updated || 0) : (s.would_update || 0);
-            const movedLabel = mode === 'apply' ? 'updated' : 'will move';
+            const movedLabel = mode === 'apply' ? 'moved' : 'will move';
             const errHtml = errors.length
                 ? `<ul class="small mb-0 mt-1" style="color:#ff8a8a;">${errors.map(e => `<li>${_esc(e)}</li>`).join('')}</ul>`
                 : '';
@@ -468,7 +516,7 @@ console.log("🚀 Loaded Module: CONFIG");
             return `
                 <li class="mb-2">
                     <b>${_esc(label)}:</b>
-                    ${moved} ${movedLabel} · ${s.skipped || 0} skipped · ${errors.length} error(s)
+                    ${moved} ${movedLabel}, ${s.skipped || 0} ${mode === 'apply' ? 'left where they are' : 'stay where they are'}${errors.length ? `, ${_n(errors.length, 'error')}` : ''}
                     ${errHtml}
                     ${changesHtml}
                 </li>`;
@@ -481,13 +529,14 @@ console.log("🚀 Loaded Module: CONFIG");
             : 'alert-danger';
         let headline;
         if (!d.success) {
-            headline = '⚠️ Errors encountered — see details below';
+            headline = mode === 'apply' ? '⚠️ Some fields could not be moved: see below'
+                : "⚠️ FCC couldn't read every field: see below. Nothing is moved yet.";
         } else if (movedTotal === 0) {
-            headline = 'ℹ️ Already in canonical order — nothing to do';
+            headline = "ℹ️ Already in FCC's order: nothing to move";
         } else if (mode === 'apply') {
-            headline = `✅ Restored — ${movedTotal} field(s) updated`;
+            headline = `✅ Done: ${_n(movedTotal, 'field')} moved`;
         } else {
-            headline = `👀 Preview — ${movedTotal} field(s) will move`;
+            headline = `👀 Preview: ${_n(movedTotal, 'field')} will move`;
         }
         const applyBtn = (mode === 'preview' && d.success && movedTotal > 0)
             ? `<div class="mt-2 d-flex gap-2">
@@ -526,7 +575,7 @@ console.log("🚀 Loaded Module: CONFIG");
             const d = await r.json();
             host.innerHTML = _renderRestoreSummary(d, 'preview');
         } catch (e) {
-            host.innerHTML = `<div class="alert alert-danger py-2 mb-0">Preview failed: ${_esc(e.message || e)}</div>`;
+            host.innerHTML = `<div class="alert alert-danger py-2 mb-0">FCC didn't answer, so there is nothing to show. Try again in a moment.</div>`;
         } finally {
             if (btn) btn.disabled = false;
         }
@@ -542,7 +591,7 @@ console.log("🚀 Loaded Module: CONFIG");
             const d = await r.json();
             host.innerHTML = _renderRestoreSummary(d, 'apply');
         } catch (e) {
-            host.innerHTML = `<div class="alert alert-danger py-2 mb-0">Apply failed: ${_esc(e.message || e)}</div>`;
+            host.innerHTML = `<div class="alert alert-danger py-2 mb-0">FCC didn't answer, so the page can't tell whether they moved. Press Preview changes again to see.</div>`;
         }
     };
 
@@ -555,17 +604,19 @@ console.log("🚀 Loaded Module: CONFIG");
         }
     };
 
+    let _reportAsk = 0;        // the newest report draws: an older one left out a tag added since
     window.configAttrsScan = async () => {
+        const ask = ++_reportAsk;
         const host = document.getElementById('config-attrs-results');
         const btn = document.getElementById('btn-config-attrs-scan');
         if (!host) return;
         host.innerHTML = `<div class="text-info small"><span class="spinner-border spinner-border-sm me-2"></span>Loading filament attributes report…</div>`;
         if (btn) btn.disabled = true;
         try {
-            const r = await fetch('/api/filament_attributes/report');
-            const d = await r.json();
-            if (!d.success) {
-                host.innerHTML = `<div class="alert alert-danger py-2 mb-0">Load failed: ${_esc(d.msg)}</div>`;
+            const { body: d, why } = await window.fccRead('/api/filament_attributes/report', "the tags can't be listed");
+            if (ask !== _reportAsk) return;
+            if (why || !d.success) {
+                host.innerHTML = `<div class="alert alert-danger py-2 mb-0">${_esc(why || d.msg || "FCC couldn't read the tags. Try again in a moment.")}</div>`;
                 return;
             }
             _attrs.report = d;
@@ -573,9 +624,10 @@ console.log("🚀 Loaded Module: CONFIG");
             _attrs.selected = new Set([..._attrs.selected].filter(id => stillValid.has(id)));
             _attrsRenderTable();
         } catch (e) {
-            host.innerHTML = `<div class="alert alert-danger py-2 mb-0">Load error: ${_esc(e.message || e)}</div>`;
+            console.error('Tag report', e);
+            host.innerHTML = '<div class="alert alert-danger py-2 mb-0">FCC\'s answer couldn\'t be read, so the tags can\'t be listed. Try again in a moment.</div>';
         } finally {
-            if (btn) btn.disabled = false;
+            if (btn && ask === _reportAsk) btn.disabled = false;
         }
     };
 
@@ -635,11 +687,11 @@ console.log("🚀 Loaded Module: CONFIG");
                 window.showToast && window.showToast(`Add failed: ${d.msg || 'unknown'}`, 'error', 7000);
                 return;
             }
-            window.showToast && window.showToast(`Added choice "${choice}"`, 'success', 4000);
+            window.showToast && window.showToast(`Added the tag "${choice}"`, 'success', 4000);
             // Refresh so the new choice appears in the bulk-set picker.
             window.configAttrsScan();
         } catch (e) {
-            window.showToast && window.showToast(`Add error: ${e.message || e}`, 'error', 7000);
+            window.showToast && window.showToast(_noAnswer, 'error', 7000);
         }
     };
 
@@ -671,11 +723,11 @@ console.log("🚀 Loaded Module: CONFIG");
             unused = d.unused || [];
             affected = d.affected_records || 0;
         } catch (e) {
-            window.showToast && window.showToast(`Sweep preview error: ${e.message || e}`, 'error', 7000);
+            window.showToast && window.showToast("FCC didn't answer, so it couldn't look for unused tags. Try again in a moment.", 'error', 7000);
             return;
         }
         if (!unused.length) {
-            window.showToast && window.showToast('All choices are in use — nothing to sweep.', 'info', 4000);
+            window.showToast && window.showToast('Every tag FCC shows is on a filament: nothing to sweep.', 'info', 4000);
             return;
         }
 
@@ -696,16 +748,16 @@ console.log("🚀 Loaded Module: CONFIG");
                 <div class="d-flex justify-content-between align-items-center px-3 py-2"
                      style="background:#1a1a1a; border-bottom:1px solid #ffc107;">
                     <h6 class="m-0 fw-bold text-warning">🧹 Sweep Unused Tags</h6>
-                    <button type="button" class="btn-close btn-close-white" id="sweep-overlay-cancel-x"
-                            aria-label="Close" style="filter: invert(0);"></button>
+                    ${typeof window.fccHeaderHelpHtml === 'function' ? window.fccHeaderHelpHtml('fcc-sweep-unused-overlay', 'question') : ''}
+                    <button type="button" class="btn-close btn-close-white ms-2" id="sweep-overlay-cancel-x"
+                            aria-label="Close"></button>
                 </div>
                 <div class="px-3 py-2 small" style="color:rgba(255,255,255,0.78); border-bottom:1px solid #333;">
-                    Each tag below has <b>zero filaments</b> using it right now. Uncheck any you want
-                    to keep — removal is irreversible (you'd have to re-add by name).
+                    <b>No filament</b> has these tags. Untick the ones to keep: a swept tag is gone from
+                    Spoolman, and you'd have to add it again by its name.
                     <div class="mt-1" style="color:#ffc107;">
-                        ⚠️ Spoolman can't drop one option from a choice field, so this deletes and
-                        recreates the whole field and rewrites <b>${affected}</b> filament record(s).
-                        A recovery snapshot is saved first.
+                        ⚠️ FCC sets Spoolman's tag list up again and writes the tags of
+                        <b>${_n(affected, 'filament')}</b> back. It saves a copy on disk first.
                     </div>
                 </div>
                 <div class="d-flex align-items-center px-3 py-2" style="background:#1f1f1f;">
@@ -718,6 +770,7 @@ console.log("🚀 Loaded Module: CONFIG");
                 <div id="sweep-overlay-rows" style="flex:1 1 auto; overflow-y:auto; background:#141414;">
                     ${rows}
                 </div>
+                ${_flashHtml.replace('pb-2', 'py-2')}
                 <div class="d-flex justify-content-end gap-2 px-3 py-2"
                      style="background:#1a1a1a; border-top:1px solid #333;">
                     <button type="button" class="btn btn-sm btn-secondary" id="sweep-overlay-cancel">Cancel</button>
@@ -738,8 +791,33 @@ console.log("🚀 Loaded Module: CONFIG");
             // record, so a stray or held Enter must not start it.
             initialFocus: '#sweep-overlay-cancel',
             occlude: ['select'],
+            onEscape: () => { if (!sweeping) handle.cleanup(); },
         });
         const root = handle.panel;
+        // A sweep on its way can't be called off: until its answer the window stays, with
+        // its buttons and boxes off (Group 73: Cancel closed it, and the tags went anyway).
+        let sweeping = false;
+        const setSweeping = (on) => {
+            sweeping = on;
+            root.querySelectorAll('button:not(.fcc-help-btn), input').forEach((el) => { el.disabled = on; });
+            root.querySelector('#sweep-overlay-commit').innerHTML = on
+                ? '<span class="spinner-border spinner-border-sm me-1"></span>Sweeping…' : '🧹 Sweep selected';
+        };
+        if (typeof window.fccHoldScans === 'function') {
+            window.fccHoldScans({
+                title: 'Sweep Unused Tags', element: handle.element,
+                get hint() {
+                    return sweeping ? 'FCC is sweeping the tags: scan again once it is done'
+                        : 'Answer the question on screen first: Sweep selected, or Cancel';
+                },
+                cancel: () => {
+                    if (sweeping) return false;     // only its answer closes it
+                    handle.cleanup();
+                    return true;
+                },
+                flash: _flashOn(root),
+            });
+        }
 
         const updateCount = () => {
             const n = root.querySelectorAll('.sweep-overlay-cb:checked').length;
@@ -760,15 +838,18 @@ console.log("🚀 Loaded Module: CONFIG");
             root.querySelectorAll('.sweep-overlay-cb').forEach(cb => { cb.checked = false; });
             updateCount();
         });
-        root.querySelector('#sweep-overlay-cancel').addEventListener('click', () => handle.cleanup());
-        root.querySelector('#sweep-overlay-cancel-x').addEventListener('click', () => handle.cleanup());
-        root.querySelector('#sweep-overlay-commit').addEventListener('click', async () => {
+        root.querySelector('#sweep-overlay-cancel').addEventListener('click', _closes(() => handle.cleanup()));
+        root.querySelector('#sweep-overlay-cancel-x').addEventListener('click', _closes(() => handle.cleanup()));
+        // Its yes waits out a double click, as every question's (window.armedClick).
+        const armed = (fn) => (typeof window.armedClick === 'function'
+            ? window.armedClick(fn, typeof window.questionArmMs === 'function' ? window.questionArmMs() : 700) : fn);
+        const said = _flashOn(root);       // the toast lies under the question
+        root.querySelector('#sweep-overlay-commit').addEventListener('click', armed(async () => {
             const chosen = Array.from(root.querySelectorAll('.sweep-overlay-cb:checked'))
                 .map(cb => cb.dataset.choice);
             if (!chosen.length) return;
-            const commit = root.querySelector('#sweep-overlay-commit');
-            commit.disabled = true;
-            commit.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Sweeping…';
+            said('');
+            setSweeping(true);
             try {
                 const r2 = await fetch('/api/filament_attributes/sweep_unused', {
                     method: 'POST',
@@ -782,11 +863,12 @@ console.log("🚀 Loaded Module: CONFIG");
                 // tell WHICH filaments to go and check.
                 const lost = d2.lost_ids || [];
                 if (lost.length) {
+                    _shield();
                     handle.cleanup();
                     window.showToast && window.showToast(
-                        `⚠️ Sweep completed but ${lost.length} filament(s) LOST their attributes: ` +
+                        `⚠️ The tags are swept, but FCC couldn't write the tags of ${_n(lost.length, 'filament')} back: ` +
                         lost.map(id => `#${id}`).join(', ') +
-                        `. Recovery data saved — see the Activity Log.`,
+                        '. The Activity Log says where the saved copy is.',
                         'error', 12000,
                     );
                     window.configAttrsScan();
@@ -794,25 +876,25 @@ console.log("🚀 Loaded Module: CONFIG");
                 }
                 if (!d2.success) {
                     window.showToast && window.showToast(`Sweep failed: ${d2.msg || 'unknown'}`, 'error', 7000);
-                    commit.disabled = false;
-                    commit.innerHTML = '🧹 Sweep selected';
+                    said(`Sweep failed: ${d2.msg || 'unknown'}`);
+                    setSweeping(false);
                     return;
                 }
                 const removed = d2.removed || [];
+                _shield();
                 handle.cleanup();
-                const recovered = d2.recovered
-                    ? ` (${d2.recovered} write(s) recovered after a timeout)` : '';
-                window.showToast && window.showToast(
-                    `Swept ${removed.length} tag(s): ${removed.join(', ')}${recovered}`,
-                    'success', 5000,
-                );
+                // None left: an earlier sweep whose answer was lost had taken them.
+                window.showToast && window.showToast(removed.length
+                    ? `Swept ${_n(removed.length, 'tag')}: ${removed.join(', ')}`
+                    : 'Nothing was left to sweep: those tags are gone already.', 'success', 5000);
                 window.configAttrsScan();
             } catch (e) {
-                window.showToast && window.showToast(`Sweep error: ${e.message || e}`, 'error', 7000);
-                commit.disabled = false;
-                commit.innerHTML = '🧹 Sweep selected';
+                const words = "FCC didn't answer, so the page can't tell whether they were swept. Press Cancel, then Load report to see what it has.";
+                window.showToast && window.showToast(words, 'error', 7000);
+                said(words);
+                setSweeping(false);
             }
-        });
+        }));
     };
 
     // `force` mirrors the server-side usage gate — the caller has already
@@ -845,19 +927,19 @@ console.log("🚀 Loaded Module: CONFIG");
             }
             const stripped = d.stripped || 0;
             const msg = stripped
-                ? `Removed "${choice}" — stripped from ${stripped} filament(s) and hidden.`
-                : `Hid unused tag "${choice}".`;
+                ? `The tag "${choice}" is off ${_n(stripped, 'filament')} and hidden.`
+                : `The tag "${choice}" is hidden: no filament had it.`;
             const errs = d.errors || [];
             if (errs.length) {
                 window.showToast && window.showToast(
-                    `${msg} ⚠️ ${errs.length} filament(s) could not be updated: ` +
+                    `${msg} ⚠️ FCC couldn't change ${_n(errs.length, 'filament')}: ` +
                     errs.map(x => `#${x.id}`).join(', '), 'warning', 7000);
             } else {
                 window.showToast && window.showToast(msg, 'success', 4000);
             }
             window.configAttrsScan();
         } catch (e) {
-            window.showToast && window.showToast(`Remove error: ${e.message || e}`, 'error', 7000);
+            window.showToast && window.showToast(_noAnswer, 'error', 7000);
         }
     };
 
@@ -876,7 +958,7 @@ console.log("🚀 Loaded Module: CONFIG");
             window.showToast && window.showToast(`"${choice}" is visible again.`, 'success', 4000);
             window.configAttrsScan();
         } catch (e) {
-            window.showToast && window.showToast(`Unhide error: ${e.message || e}`, 'error', 7000);
+            window.showToast && window.showToast(_noAnswer, 'error', 7000);
         }
     };
 
@@ -896,9 +978,9 @@ console.log("🚀 Loaded Module: CONFIG");
             const lost = d.lost_ids || [];
             if (lost.length) {
                 window.showToast && window.showToast(
-                    `⚠️ Purged "${choice}" but ${lost.length} filament(s) LOST their attributes: ` +
+                    `⚠️ The tag "${choice}" is gone, but FCC couldn't write the tags of ${_n(lost.length, 'filament')} back: ` +
                     lost.map(id => `#${id}`).join(', ') +
-                    `. Recovery data saved — see the Activity Log.`,
+                    '. The Activity Log says where the saved copy is.',
                     'error', 12000);
                 window.configAttrsScan();
                 return;
@@ -907,14 +989,12 @@ console.log("🚀 Loaded Module: CONFIG");
                 window.showToast && window.showToast(`Purge failed: ${d.msg || 'unknown'}`, 'error', 7000);
                 return;
             }
-            const recovered = d.recovered
-                ? ` (${d.recovered} write(s) recovered after a timeout)` : '';
             window.showToast && window.showToast(
-                `Purged "${choice}" from Spoolman — ${d.restored} record(s) restored${recovered}.`,
+                `The tag "${choice}" is deleted from Spoolman, and every filament's tags are back.`,
                 'success', 5000);
             window.configAttrsScan();
         } catch (e) {
-            window.showToast && window.showToast(`Purge error: ${e.message || e}`, 'error', 7000);
+            window.showToast && window.showToast(_noAnswer, 'error', 7000);
         }
     };
 })();

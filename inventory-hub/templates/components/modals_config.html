@@ -7,8 +7,10 @@
         <div class="modal-content bg-dark text-white border-info">
             <div class="modal-header border-secondary">
                 <h5 class="modal-title text-info fw-bold">
-                    ⚙️ Admin / Config
+                    ⚙️ Settings
                 </h5>
+                <button type="button" class="fcc-help-btn" data-fcc-help="settings"
+                    title="How this window works (?)" aria-label="Help: how this window works">?</button>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <div class="modal-body" id="config-sections">
@@ -31,14 +33,10 @@
                     </div>
                     <div class="card-body">
                         <p class="small mb-2" style="color: rgba(255,255,255,0.78);">
-                            Two managers in one panel:
-                            <b>Choices manager</b> (add a brand-new tag name to the system,
-                            or delete an existing one with usage-aware confirm — propagates
-                            to every filament that carries it) and
-                            <b>Per-filament bulk editor</b> (filter the table, select rows,
-                            add or remove a tag across all selected at once).
-                            Per-record editing still lives in the Edit Filament modal's
-                            chip picker; this panel is for system-wide operations.
+                            The tags a filament can have. The <b>Choices Manager</b> adds one,
+                            or takes one off every filament and hides it. The
+                            <b>Per-Filament Bulk Editor</b> adds or removes one on every filament
+                            you tick. For one filament, use its Edit Filament window.
                         </p>
                         <div id="config-attrs-results">
                             <div class="small" style="color: rgba(255,255,255,0.6);">
@@ -88,7 +86,7 @@
                      inv_settings.js paints whatever the schema returns. -->
                 <div class="card bg-black border-secondary mb-3">
                     <div class="card-header" style="background: #1a1a1a;">
-                        <span class="fw-bold text-info">⚙️ Settings</span>
+                        <span class="fw-bold text-info">⚙️ General</span>
                     </div>
                     <div class="card-body">
                         <div id="config-generated-settings">
@@ -152,9 +150,9 @@
                     </div>
                     <div class="card-body">
                         <div class="small mb-2" style="color: rgba(255,255,255,0.55);">
-                            Export the full config for backup (the API key is redacted). Import
-                            changes only what the ⚙️ Settings card holds: printers, label defaults,
-                            badge colors and the rest have their own editors and are left alone.
+                            Export saves FCC's settings in a file, without the Amazon lookup key. Your
+                            locations, printers, toolheads and label printers aren't in it. Import
+                            changes only what the ⚙️ General card holds.
                         </div>
                         <div class="d-flex align-items-center gap-2 flex-wrap">
                             <a class="btn btn-sm btn-outline-info" href="/api/config/export" download>⬇ Export config</a>

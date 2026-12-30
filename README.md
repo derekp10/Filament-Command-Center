@@ -23,7 +23,7 @@ Scanned the wrong spool? **CLEAR** empties the buffer after asking. Or press **D
 
 ### Find a spool
 
-**SEARCH** in the title bar, the round 🔍 button at the bottom left, or the **/** key opens the search: spools or filaments, by material, brand or colour, with colour and weight filters. The 🔍 floats over the page, so it can sit on something you need, such as a QR code: drag it anywhere and it stays there in that browser, and a long press puts it back. The 📡 pill moves the same way: it counts the Live Activity lines that came in since you last tapped it, and a tap shows the log over any open window and clears the count.
+**SEARCH** in the title bar, the round 🔍 button at the bottom left, or the **/** key opens the search: spools or filaments, by material, brand or color, with color and weight filters. The 🔍 floats over the page, so it can sit on something you need, such as a QR code: drag it anywhere and it stays there in that browser, and a long press puts it back. The 📡 pill moves the same way: it counts the Live Activity lines that came in since you last tapped it, and a tap shows the log over any open window and clears the count.
 
 ### Boxes, slots and printers
 
@@ -49,7 +49,7 @@ Open a toolhead from **LOCATIONS**: its **⚡ Quick-Swap** grid shows every box 
 
 ### Printers and what each print used
 
-**Printer Status** shows each printer's state and the spool on each toolhead. With **FCC owns completed-print deduct** turned on in the ⚙️ window's settings (a new install starts with it off), FCC reads a finished print's file from PrusaLink and takes the filament each toolhead used off its spool. A cancelled or unclear print opens a 🛑 review, so you decide what to charge. Put another spool on a toolhead in the middle of a print, and FCC asks whether the old one came off there or FCC had the wrong one down, so each spool is charged what it printed.
+**Printer Status** shows each printer's state and the spool on each toolhead. With **Take finished prints off their spools** turned on in ⚙️ Settings (a new install starts with it off), FCC reads a finished print's file from PrusaLink and takes the filament each toolhead used off its spool. A cancelled or unclear print opens a 🛑 review, so you decide what to charge. Put another spool on a toolhead in the middle of a print, and FCC asks whether the old one came off there or FCC had the wrong one down, so each spool is charged what it printed.
 
 ### Audits and low stock
 
@@ -57,7 +57,7 @@ Open a toolhead from **LOCATIONS**: its **⚡ Quick-Swap** grid shows every box 
 
 ## Help inside the app
 
-Most everyday windows have a **?** button beside their ✕, and a question has one in its top corner: the location list and each place's window, the spool and filament windows, the wizard, weigh-out and the Quick-Weigh, the slot and printer pickers, the load and Quick-Swap questions, the print queue and the label backlog. It opens that window's help: what the window is for, what its buttons and scans do, and its keys. The **?** key does the same for the window on top (outside a text box, where it types a ?), and pressing it again lists every keyboard shortcut and scan command. With no window open, or in one with no help yet (the audit, Low stock, search), **?** lists them all.
+Nearly every window has a **?** button beside its ✕, and most questions have one in their top corner. It opens that window's help: what the window is for, what its buttons and scans do, and its keys. The **?** key does the same for the window on top (outside a text box, where it types a ?), and pressing it again lists every keyboard shortcut and scan command. With no window open, or over a plain yes or no question, **?** lists them all.
 
 ![The help for a location's window](docs/images/readme/help.png)
 

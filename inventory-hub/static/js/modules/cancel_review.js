@@ -1848,13 +1848,14 @@
                     <div id="fcc-cr-title" style="font-weight:bold;font-size:1.18rem;">
                         🛑 Print Reviews <span id="fcc-cr-count" style="color:#9aa;font-weight:normal;font-size:0.95rem;"></span>
                     </div>
+                    ${window.fccHeaderHelpHtml ? window.fccHeaderHelpHtml(OVERLAY_ID) : ''}
                     <button type="button" id="fcc-cr-close"
                         style="background:none;border:none;color:#aaa;font-size:1.4rem;line-height:1;cursor:pointer;"
                         aria-label="Close — reviews stay pending"
                         title="Close — every review stays pending for later">×</button>
                 </div>
                 <div style="padding:8px 18px 4px;color:#bbb;font-size:0.95rem;">
-                    Nudge the grams or pick the spools on each card, then press its green button. <b>Closing keeps everything for later</b> — only <b>Discard</b> drops a review.
+                    Nudge the grams or pick the spools on each card, then press its green button. <b>Closing keeps every card for later</b>, not what you typed or picked on one. Only <b>Discard</b> drops a review.
                 </div>
                 <div id="fcc-cr-panel-notice" role="status" aria-live="polite"
                      style="display:none;margin:4px 18px 0;color:#e6c074;font-size:var(--fcc-fs-small);line-height:1.4;
@@ -2014,7 +2015,7 @@
                     'warning', 7000);
                 return;
             }
-            toast('No pending cancel reviews.', 'info');
+            toast('No print is waiting for a review.', 'info');
             applyBadges(pending);
             return;
         }
@@ -3163,7 +3164,8 @@
                     }
                 } catch (err) {
                     e.target.disabled = false;
-                    tell(card, 'Confirm failed.', 'error');
+                    // No answer: it may have been charged (Group 73).
+                    tell(card, "FCC didn't answer, so the page can't tell whether that was charged. Close the reviews and open them again to see what is left.", 'error');
                 } finally {
                     delete card.dataset.applying;
                     basisBtns.forEach((b) => { b.disabled = false; });
@@ -3218,7 +3220,7 @@
                     }
                 } catch (err) {
                     btn.disabled = false; disarmDiscard(btn);
-                    tell(card, 'Discard failed.', 'error');
+                    tell(card, "FCC didn't answer, so the page can't tell whether this card is gone. Close the reviews and open them again to see.", 'error');
                 }
             }
         });

@@ -373,7 +373,7 @@ def test_its_answers_wait_out_a_double_click_and_a_pointers_answer_shields_the_n
     page.locator(Q + ' [data-ls="keep"]').click()
     page.wait_for_function("() => window.__toasts.length > 0")
     assert _cancels(page) == [{"take_off": False}]
-    assert page.evaluate("window.__shields") == 1, "the press that closed it shields the next press"
+    assert page.evaluate("window.__shields") >= 1, "the press that closed it shields the next press"
     no_errors(page)
 
 

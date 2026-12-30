@@ -1,0 +1,215 @@
+# Messages that still talk like a developer
+
+Found 2026-12-29 while Group 73 wrote the help of every window: each was read in the code, with the words a person would understand beside it.
+The buglist item is "🗣️ About 60 messages still talk like a developer". The line numbers are of `dev` `cab3f03d`: search for the words. Some are
+pinned by a test, which changes with them. A name in capitals here (SHELF-1, PRINTER-1) is made up.
+
+## Places and moves
+
+- `routes_locations.py:378`
+  - now: A location needs a LocationID — enter one before saving.
+  - better: A location needs a Location ID: type one, then save.
+- `routes_locations.py:422`
+  - now: LocationID 'SHELF-1' already exists.
+  - better: There is already a place with the ID SHELF-1.
+- `routes_locations.py:499`
+  - now: Can't parent a location under its own descendant (would create a cycle).
+  - better: That place is inside this one, so it can't be its parent.
+- `routes_locations.py:607`
+  - now: could not save locations.json
+  - better: FCC couldn't write its list of places, so nothing was saved. Try again in a moment.
+- `inv_loc_mgr.js:3190 (said for a refused scan; the picker has no button called Cancel, only ✕)`
+  - now: Answer the question on screen first: pick a parent (or scan its label), or Cancel
+  - better: Pick a parent first (or scan its label), or close the picker with ✕
+- `inv_loose.js:269 (when it was FCC's own list of places that couldn't be read)`
+  - now: Spoolman didn't answer
+  - better: FCC couldn't read its list of places
+- `routes_locations.py:2387 (the notice's tooltip)`
+  - now: couldn't read locations.json (…)
+  - better: FCC couldn't read its list of places (…)
+- `inv_loose.js:210 (for a place that is in Locations but has no Type)`
+  - now: not in Locations
+  - better: no Type
+- `routes_locations.py:1137`
+  - now: Spools re-parented, but source filament delete failed: …
+  - better: Its spools were moved, but this filament couldn't be deleted: …
+- `routes_locations.py:973`
+  - now: Some child spools could not be deleted; filament left in place.
+  - better: Couldn't delete spool #57, so the filament stays. Deleted already: #55 and #56.
+
+## The audit and the bulk move
+
+- `routes_scan.py:2151 (Activity Log)`
+  - now: ⚠️ Legacy ID 135 matches 2 spools — pick one to continue
+  - better: ⚠️ Old label 135 stands for 2 spools: pick the one you have
+- `logic.py:4901 (Activity Log)`
+  - now: 🗑️ Force Unassigned #42
+  - better: 📤 #42 was moved to Unassigned by hand
+- `inv_cmd.js:1593 (the Last found box before a place is scanned)`
+  - now: Nothing found yet. Scan a spool's label, press its tile, or use 🔎 Find a spool.
+  - better: Until the audit has a place: "Scan the place's label first." Then today's words.
+- `logic.py:1241 (any code FCC doesn't know; the panel's notice shows it through logic.py:8220)`
+  - now: Unknown Code (Use LOC: prefix)
+  - better: FCC doesn't know that code, so it did nothing. (Pinned by tests/test_audit_session_58.py:927 and tests/test_stray_scan_67_6.py:165.)
+- `logic.py:8220-8221`
+  - now: Unknown scan type
+  - better: FCC doesn't know that code, so it did nothing.
+- `logic.py:8214`
+  - now: Command not allowed in Audit
+  - better: That QR does nothing during an audit: finish or cancel the audit first.
+- `logic.py:7097`
+  - now: Scan a Location first!
+  - better: Scan the label of the place you are auditing first.
+- `logic.py:6314`
+  - now: Couldn't read the locations file, so nothing was recorded. Scan it again in a moment.
+  - better: Couldn't read FCC's list of places, so nothing was recorded. Scan it again in a moment.
+- `inv_cmd.js:3703`
+  - now: Ignored a second read of CMD:CANCEL
+  - better: Ignored a second read of the Cancel QR
+- `routes_scan.py:2012-2014 (Activity Log)`
+  - now: Audit already in progress — scan a Location to continue, or CMD:CANCEL to end.
+  - better: An audit is running already: scan on, or press ❌ Cancel Audit, or scan the QR under it, to end it.
+- `inv_cmd.js:2512 (no answer to the yes)`
+  - now: FCC didn't answer, so the park may not have finished. Check the Activity Log before moving anything.
+  - better: FCC didn't answer, so the spools may not all have moved. Check the Activity Log before moving anything.
+- `inv_audit_find.js:176`
+  - now: A spool here with no label to scan: find it, and pick it. It counts as found here, with no label read.
+  - better: A spool here with no label to scan: find it, and pick it. It counts as found here, or as an Extra when FCC has it somewhere else.
+- `logic.py:3691 and 3705 (reasons under Left in place; their icons are looked up by these words at inv_cmd.js:914-919)`
+  - now: deployed to a live toolhead / loaded in a toolhead slot
+  - better: loaded on a toolhead
+- `logic.py:3761`
+  - now: SHELF-1-R1 is inside SHELF-1 — can't bulk-move a location into its own descendant.
+  - better: SHELF-1-R1 is inside SHELF-1: pick a place outside it.
+- `logic.py:4259 (toast)`
+  - now: Scan a LOCATION during a bulk move (or CMD:CANCEL).
+  - better: A bulk move is armed: scan a place's label, or press ❌ Cancel to end it.
+- `logic.py:4222 (toast)`
+  - now: Command not allowed during a bulk move.
+  - better: That QR does nothing during a bulk move: finish it, or press ❌ Cancel first.
+- `logic.py:4254 (Activity Log)`
+  - now: Scan CMD:DONE (or press Commit) to move.
+  - better: Press 🔀 Commit Move, or scan the QR under it, to move them.
+- `routes_scan.py:2110-2111 (Activity Log)`
+  - now: Bulk move already in progress — scan a location, CMD:DONE to commit, or CMD:CANCEL to bail.
+  - better: A bulk move is armed already: scan a place's label, or press 🔀 Commit Move or ❌ Cancel on its panel.
+- `routes_scan.py:833 (toast, with Bulk Moves turned off)`
+  - now: Scan CMD:CANCEL to clear the bulk move that is still armed.
+  - better: Press ❌ Cancel on the 🔀 panel to clear the bulk move that is still armed.
+
+## Spools and filaments
+
+- `inv_cmd.js:4139 (said when it is scanned with spools in the buffer)`
+  - now: That's a structural Wall Shelf/Row node — it can't hold spools. Scan a section or box instead.
+  - better: A Wall Shelf or a Row only groups places, so no spool goes there. Scan a section or a box instead.
+- `inv_cmd.js:4171 (said for every one-spool place, not only a toolhead)`
+  - now: Toolhead holds 1 spool — assigning #42; 2 stays in buffer
+  - better: SHELF-1 holds one spool: #42 goes there, and the other 2 stay in your buffer.
+- `duplicate_picker.js:188`
+  - now: Added Spool #42 to Print Queue / Label already in queue
+  - better: #42 Acme PLA Black's label is in the print queue / … is in the print queue already
+- `duplicate_picker.js:294`
+  - now: That is legacy label 135, which this question is about: …
+  - better: That is the old label 135, the one this question is about: …
+- `inv_details.js:1178 (four tests find the dialog by this title)`
+  - now: Force Location Override
+  - better: Move #42 to another place, with the spool's swatch and name: today nothing in the window says which spool it moves
+- `inv_details.js:1536`
+  - now: Location updated via override
+  - better: ✅ #42 Acme PLA Black → SHELF-1
+- `routes_scan.py:715 (and 702)`
+  - now: DB Update Failed
+  - better: Spoolman refused the change, so #42 wasn't moved.
+- `static/js/modules/inv_details.js:3407`
+  - now: Color must be a 6-digit hex (got "...").
+  - better: A color is # and six digits or letters a to f, like #1e90ff.
+- `static/js/modules/inv_details.js:3269`
+  - now: Invalid attribute
+  - better: That tag can't be used.
+- `static/js/modules/inv_details.js:5352, 5356, 5373`
+  - now: No templates found. / 1 template found — preview below. / 5 templates — pick one to preview.
+  - better: Nothing found. / 1 match found, shown below. / 5 matches: pick one to see it.
+- `static/js/modules/inv_details.js:5400`
+  - now: Diff helper not available — wizard module may not be loaded.
+  - better: Couldn't compare it with this filament: reload the page.
+- `static/js/modules/inv_details.js:5492`
+  - now: Skipped color: "..." isn't a 6-digit hex.
+  - better: Skipped the color: "..." isn't a color code.
+- `static/js/modules/inv_details.js:5091`
+  - now: Empty Spool Weight must be a non-negative number.
+  - better: Empty Spool Weight is a number of grams, 0 or more.
+- `static/js/modules/inv_details.js:5133`
+  - now: Spoolman rejected the request
+  - better: Spoolman refused it and gave no reason.
+- `static/js/modules/inv_cmd.js:2992, 3165, 3170`
+  - now: Update to Prusament's spec
+  - better: Use Prusament's temperatures (then line 3 of the help changes with it)
+- `routes_scan.py:1290 and 1298`
+  - now: Total (net) / Empty spool (tare)
+  - better: Filament when full / Empty spool
+- `static/js/modules/inv_cmd.js:2971`
+  - now: #57 is open in the wizard: close it first, then scan its QR again.
+  - better: its swatch, number and name, then: is open in the wizard. Close the wizard first, then scan the spool's QR again.
+- `static/js/modules/inv_cmd.js:3163`
+  - now: Temp update rejected
+  - better: The temperatures weren't changed: Spoolman refused it.
+- `static/js/modules/inv_cmd.js:3168`
+  - now: Temp update failed (network)
+  - better: FCC didn't answer, so it can't tell whether the temperatures changed.
+- `static/js/modules/inv_cmd.js:3322 and 3339`
+  - now: Weight update not applied / Weight update rejected
+  - better: The weights weren't changed.
+
+## Weighing
+
+- `static/js/modules/weight_entry.js:64, 72, 80, 88 (the hint under the box)`
+  - now: used = initial − (gross − empty_tare) / used = initial − net / used = current_used + delta / used = value (override)
+  - better: left = scale reading − empty spool / left = your number / used = used so far + your number / used = your number
+- `static/js/modules/weight_entry.js:76`
+  - now: Delta consumed (e.g. +50, -20)
+  - better: Grams used since (+25), or taken back (-10)
+- `static/js/modules/weight_entry.js:84`
+  - now: Target used weight
+  - better: Grams used in all
+- `static/js/modules/weight_entry.js:365`
+  - now: ⚠ Value clamped to initial_weight.
+  - better: ⚠ More than the spool held: it counts as all used.
+- `static/js/modules/weight_entry.js:357 and 366`
+  - now: ⚠ Value clamped to 0 (cannot go negative).
+  - better: ⚠ Less than nothing: it counts as 0 g.
+- `static/js/modules/weight_entry.js:457`
+  - now: Could not compute used_weight.
+  - better: FCC couldn't work out the used weight from that.
+- `static/js/modules/weight_entry.js:187 and 195`
+  - now: Empty spool tare / Initial weight
+  - better: Empty spool weight / Net weight
+- `static/js/modules/weight_entry.js:191 (tooltip)`
+  - now: Inherited via Spool > Filament > Vendor cascade.
+  - better: This spool has none of its own: this is the filament's or the manufacturer's.
+- `static/js/modules/weight_entry.js:203 (tooltip)`
+  - now: Use the current mode as the default the next time this overlay opens. Shortcut: D
+  - better: Open in this mode next time. Shortcut: D
+- `templates/components/modals_wizard.html:401-402`
+  - now: type the gross weight — the empty-spool tare is deducted for you.
+  - better: type what the scale says: FCC takes the empty spool's weight off.
+
+## Settings and Low stock
+
+- `routes_config_attrs.py:650, 653, 672, 952, 970 (toasts)`
+  - now: filament_attributes field not found; 'Matte' is not a current choice; Spoolman returned 0 filaments — refusing to act on a possibly-transient empty list.
+  - better: Spoolman has no tag list yet; There is no tag "Matte"; Spoolman listed no filaments, so FCC changed nothing. Try again in a moment.
+- `routes_config_attrs.py:753-755, 1018-1020 (toasts)`
+  - now: 'Matte' is the last remaining choice. Spoolman cannot store a choice field with an empty option list, so purging it would leave the schema missing. …
+  - better: That is the last tag, and Spoolman can't keep an empty tag list. Add another tag first, or leave this one hidden.
+- `routes_config_attrs.py:761-762, 1026-1027 (toasts)`
+  - now: Another filament-attribute schema migration is already running. Wait for it to finish — starting a second one can corrupt the first.
+  - better: FCC is still writing the tags back from the last change. Try again once it says it is done.
+- `routes_inventory.py:2834, 2869`
+  - now: FCC couldn't build the Low-stock list: <Python's own error text>; FCC couldn't change it: <the same>
+  - better: FCC couldn't build the list. Try again in a moment; FCC couldn't change it. Try again in a moment. (The error's own text belongs in the log file.)
+- `ui_builder.js:175 (tooltip of 📥)`
+  - now: Add to Buffer/Manage
+  - better: Put it in your scan buffer
+- `ui_builder.js:149 (tooltip of the ✏️ beside 📍)`
+  - now: Move this spool (Force Location)
+  - better: Move this spool

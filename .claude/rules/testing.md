@@ -47,6 +47,8 @@ However it was started, and however it ends, the helpers such a run opened end w
 
 ## The stand-ins for Spoolman
 
+**The whole dashboard offline (Group 73):** `whole_page(isolated_page, answers, config)` (`tests/whole_page_harness.py`) is the page FCC serves with all its own scripts, FCC's answers made up and Bootstrap, SweetAlert2 and the QR codes stood in for; `page.fcc_posts` holds what it sent. It loads in about a second: use it before a hand-made page when a test needs more than two or three modules. Dev still proves the real Bootstrap (its fades, its focus, its Escape).
+
 **The in-memory Spoolman fakes store a PATCH's `extra` as Spoolman does (2026-10-21).** `tests/spoolman_extra_fake.py` merges key by key like 0.27 by default (a key left out is kept, a JSON null drops it) and checks each value by field type. `FCC_FAKE_SPOOLMAN_EXTRA=replace` runs the harnesses (move_engine_harness, deduct_wire_harness, the low-stock and archived-spool fakes) the 0.23 way instead, and the offline suite passes both ways. `SpoolmanHTTPFake` is a whole Spoolman over HTTP (records, field lists, a version, the list paths with `list_reads_fail` and `down` for a blip) for driving the real write functions (`tests/test_extras_clear_027.py`, `tests/test_stock_exclusion.py`, the audit's). It takes a spool's `remaining_weight` as Spoolman 0.27.1 does (Group 68.9): never stored; refused beside a `used_weight`, below 0, or on a spool with no `initial_weight` of its own; else `used = max(initial - left, 0)`. spoolman_api caches Spoolman's version and field lists per URL (`_SPOOLMAN_VERSION_CACHE`, `_FIELD_SCHEMA_CACHE`): a test that changes either resets both.
 
 ## Which Python

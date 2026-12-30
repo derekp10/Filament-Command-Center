@@ -344,7 +344,7 @@ def test_removing_a_tag_asks_in_an_overlay_that_opens_on_cancel(page50):
     page.click("#config-attrs-results .config-attrs-rm-choice")
     page.wait_for_selector("#fcc-attr-remove-confirm")
     page.wait_for_function("() => document.activeElement && document.activeElement.dataset.dc === 'no'")
-    assert "stripped from 2 filament(s)" in page.locator("#fcc-attr-remove-confirm").inner_text()
+    assert "comes off 2 filaments" in page.locator("#fcc-attr-remove-confirm").inner_text()
     page.keyboard.press("Enter")             # the default: Cancel
     page.wait_for_timeout(50)
     assert page.locator("#fcc-attr-remove-confirm").count() == 0

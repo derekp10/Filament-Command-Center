@@ -40,6 +40,26 @@ const renderReadonlyAttributeChips = (rowId, hostId, attrs) => {
 };
 console.log("🚀 Loaded Module: DETAILS");
 
+// Group 73: what the spool's window and the filament's show now (id, name, color), so a question
+// asked from one names it as FCC names a spool everywhere: swatch, number and name.
+const _shown = { spool: null, filament: null };
+const _shownAs = (kind, id, fil) => {
+    const f = fil || {};
+    const x = f.extra || {};
+    if (_shown[kind] && _shown[kind].id !== String(id)) _popupGoesWith(kind);
+    _shown[kind] = {
+        id: String(id),
+        name: [f.vendor && f.vendor.name, f.material, f.name].filter(Boolean).join(' '),
+        color: f.multi_color_hexes || f.color_hex || x.multi_color_hexes || x.color_hex || '',
+        color_direction: f.multi_color_direction || x.multi_color_direction || 'longitudinal',
+    };
+};
+// `text` with its "#42" drawn as that, when the window still shows it.
+const _nameShown = (kind, id, text) => {
+    const it = _shown[kind];
+    return window.fccNameSpools(text, it && it.id === String(id) ? { [it.id]: it } : null, { size: 16, edge: '#bbb' });
+};
+
 // 8.3 — Hide a sibling details modal robustly. BS5's modal silently
 // ignores .hide() while the modal is in mid-fade-in transition (its
 // `_isTransitioning` flag short-circuits the call), so a single .hide()
@@ -187,6 +207,7 @@ const openSpoolDetails = (id, silent = false) => {
             document.getElementById('detail-used').innerText = window.fmtGramsPrecise(used) + "g";
             document.getElementById('detail-remaining').innerText = window.fmtGramsPrecise(rem) + "g";
 
+            _shownAs('spool', d.id, fil);
             document.getElementById('detail-color-name').innerText = fil.name || "Unknown";
             document.getElementById('detail-hex').innerText = (fil.color_hex || "").toUpperCase();
             // 30.1 — show the RGB triplet under the hex (shared window.rgbText;
@@ -319,6 +340,7 @@ const openFilamentDetails = (fid, silent = false) => {
             if (!skipInfoRender) {
                 // --- Populate Basic Details ---
             document.getElementById('fil-detail-id').innerText = d.id;
+            _shownAs('filament', d.id, d);
             // Stash vendor.id on the span's dataset so the ✏️ pencil next to
             // the brand text can read it without a re-fetch — same pattern
             // used by the slicer-profile pencil below (`dataset.value`).
@@ -745,19 +767,114 @@ document.addEventListener('inventory:sync-pulse', () => {
     }
 });
 
+// --- THE POPUPS OVER A WINDOW (Group 73) ---
+// A window's ✏️ opens its popup once FCC has read what it lists: by then the window may be closed, or
+// show another record, and nothing opens. Drawn in the closed window the popup was out of sight, and
+// still held the scans. Returns gone(): whether the window that showed `id` at the press does no more.
+// The newest press of any ✏️ opens its popup (_popupAsk): an older one's list, come late, opens nothing.
+let _popupAsk = 0;
+const _windowShows = (modalId, idElement, id) => {
+    const win = document.getElementById(modalId);
+    const shown = document.getElementById(idElement);
+    return !!win && win.classList.contains('show') && (!shown || String(shown.innerText).trim() === String(id));
+};
+const _windowGone = (...which) => {
+    const was = _windowShows(...which);
+    return () => was && !_windowShows(...which);
+};
+
+// A popup is its window's record's: it goes when the window shows another (the answer of a scan
+// read before the popup came up).
+const _popupGoesWith = (kind) => {
+    const win = document.getElementById(kind === 'spool' ? 'spoolModal' : 'filamentModal');
+    const popup = window.Swal && Swal.getPopup && Swal.getPopup();
+    if (win && popup && popup.hasAttribute('data-fcc-scan-keys') && win.contains(popup)) Swal.close();
+};
+
+// A scan answers no popup: with the keyboard on its button the scan's Enter pressed it (a label
+// scanned over "Swatch Printed?" saved the line it opened on), and in a box the label was typed in.
+// SweetAlert2 stops the popup's keys, so the popup is marked for the scan path, which it holds; a
+// line of its own says so. `boxes`: the ids of its boxes. And it goes with the window it is drawn in,
+// `win`: left in a closed one it was out of sight, and held every scan. Returns the release. (A popup
+// another takes the place of hears no willClose: its key listeners look whether it is still there.)
+const _popupBoxes = new Set();
+let _popupCapture = false;
+const _popupHoldsScans = (popup, title, { win, hint, cancel, boxes }) => {
+    popup.setAttribute('data-fcc-scan-keys', '');
+    const withWindow = () => { if (popup.isConnected !== false) Swal.close(); };
+    if (win) win.addEventListener('hidden.bs.modal', withWindow);
+    boxes.forEach((id) => _popupBoxes.add(id));
+    if (!_popupCapture && window.installFieldScanCapture) {
+        _popupCapture = true;
+        window.installFieldScanCapture({ labels: true, match: (el) => _popupBoxes.has(el.id) });
+    }
+    const leaveWindow = () => { if (win) win.removeEventListener('hidden.bs.modal', withWindow); };
+    if (!window.fccHoldScans) return leaveWindow;
+    const line = document.createElement('div');
+    line.className = 'small mt-2 text-warning text-start';
+    line.setAttribute('role', 'status');
+    (popup.querySelector('.swal2-html-container') || popup).appendChild(line);
+    const release = window.fccHoldScans({ title, element: popup, hint, cancel, flash: (msg) => { line.textContent = msg; } });
+    return () => { leaveWindow(); release(); };
+};
+
+// Saves the one field a popup of the filament window changed (`field`: its name there). The
+// record's other extras go along, as read just before. `saved()`: once it is. An error is drawn in the
+// window that is up then (on the page behind it, that window's focus trap kept the keyboard), and names
+// the filament when that shows another.
+const _saveFilamentField = (filamentId, key, value, field, saved) => {
+    const failed = (title, text) => Swal.fire({
+        target: Array.from(document.querySelectorAll('.modal.show')).pop() || document.body,
+        icon: 'error', title, background: '#1e1e1e', color: '#fff',
+        text: _windowShows('filamentModal', 'fil-detail-id', filamentId) ? text : `Filament #${filamentId}: ${text}`,
+    });
+    let sent = false;
+    return fetch(`/api/filaments/${filamentId}`)
+        .then(r => r.json())
+        .then(res => {
+            const merged = { ...((res && res.data && res.data.extra) || {}), [key]: value };
+            sent = true;
+            return fetch('/api/update_filament', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ id: filamentId, data: { extra: merged } }),
+            }).then(r => r.json());
+        })
+        .then(saveRes => {
+            if (!saveRes || !saveRes.success) {
+                // The review of Group 67 (B4): a lost answer may have landed.
+                failed(saveRes && saveRes.may_have_saved ? "Couldn't tell whether it saved" : 'Save failed',
+                    (saveRes && saveRes.msg) || 'Spoolman rejected the update');
+                return;
+            }
+            saved();
+            // A clear Spoolman didn't take (the server says which).
+            if (saveRes.warning && typeof showToast === 'function') showToast(saveRes.warning, 'warning', 7000);
+            openFilamentDetails(filamentId, true);
+        })
+        .catch((e) => {
+            console.error(e);
+            if (sent) failed("Couldn't tell whether it saved", window.fccNoAnswer(`${field} was saved`, `Open filament #${filamentId} again to see.`, e));
+            else failed('Nothing was saved', `Couldn't read filament #${filamentId}. Try again in a moment.`);
+        });
+};
+
 // --- SLICER PROFILE EDIT (Filament Details Modal Pencil) ---
 // Opens a Swal-style picker over the filament details modal so users can
 // change the slicer_profile without leaving the fact-card view. Stacks
 // inside #filamentModal via Swal `target` (same trick promptEditLocation
-// uses for spoolModal). Sends a fully-merged extras dict to /api/update_filament
-// so siblings (nozzle_temp_max, sheet_link, filament_attributes, etc.) are
-// preserved — Spoolman replaces the whole `extra` dict on PATCH.
+// uses for spoolModal).
 window.promptEditSlicerProfile = (filamentId, currentProfile) => {
     const escHtml = (s) => String(s == null ? '' : s)
         .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const ask = ++_popupAsk;
+    const gone = _windowGone('filamentModal', 'fil-detail-id', filamentId);
+    let letScansGo = () => {};
     fetch('/api/external/fields')
         .then(r => r.json())
+        .catch(() => null)
         .then(d => {
+            if (ask !== _popupAsk || gone()) return;
             if (!d || !d.success) {
                 Swal.fire({
                     target: document.getElementById('filamentModal') || document.body,
@@ -804,10 +921,16 @@ window.promptEditSlicerProfile = (filamentId, currentProfile) => {
                 allowOutsideClick: false,
                 didOpen: () => {
                     const popup = Swal.getPopup();
+                    if (window.fccHelpGivesWay) window.fccHelpGivesWay(popup);
                     const search = popup.querySelector('#swal-slicer-search');
                     const hidden = popup.querySelector('#swal-slicer-value');
                     const newInp = popup.querySelector('#swal-slicer-new');
                     const list   = popup.querySelector('#swal-slicer-list');
+                    letScansGo = _popupHoldsScans(popup, 'Change Slicer Profile', {
+                        win: document.getElementById('filamentModal'),
+                        hint: 'Pick the profile and press Save, or press Cancel and then scan',
+                        cancel: () => Swal.close(), boxes: ['swal-slicer-search', 'swal-slicer-new'],
+                    });
                     if (search) search.focus();
 
                     if (list) {
@@ -829,14 +952,17 @@ window.promptEditSlicerProfile = (filamentId, currentProfile) => {
                         });
                     }
                     if (newInp && list) {
+                        // A new name stands in for the pick; taken out again, the pick is back (a label
+                        // scanned there left nothing picked, and Save took the profile off).
                         newInp.addEventListener('input', () => {
-                            if (newInp.value.trim()) {
-                                hidden.value = '';
-                                list.querySelectorAll('.swal-slicer-item').forEach(o => { o.style.background = 'transparent'; });
-                            }
+                            const typed = newInp.value.trim();
+                            list.querySelectorAll('.swal-slicer-item').forEach(o => {
+                                o.style.background = !typed && o.dataset.id === hidden.value ? '#444' : 'transparent';
+                            });
                         });
                     }
                 },
+                willClose: () => letScansGo(),
                 preConfirm: () => {
                     const popup = Swal.getPopup();
                     const newVal = (popup.querySelector('#swal-slicer-new')?.value || '').trim();
@@ -847,65 +973,25 @@ window.promptEditSlicerProfile = (filamentId, currentProfile) => {
                 if (!result.isConfirmed) return;
                 const { value: newProfile, isNew } = result.value;
                 if (newProfile === currentProfile) return;
-
-                fetch(`/api/filaments/${filamentId}`)
-                    .then(r => r.json())
-                    .then(res => {
-                        const filament = res && res.data ? res.data : null;
-                        const merged = { ...((filament && filament.extra) || {}) };
-                        if (newProfile) merged.slicer_profile = `"${newProfile}"`;
-                        // (none): the clear sentinel. A deleted key is KEPT (the
-                        // server merges against the live record), so "(none)"
-                        // used to change nothing (2026-10-21).
-                        else merged.slicer_profile = window.FCC_DELETE_EXTRA;
-                        return fetch('/api/update_filament', {
+                // (none): the clear sentinel. A key left out is KEPT (the server merges
+                // against the live record), so "(none)" used to change nothing (2026-10-21).
+                _saveFilamentField(filamentId, 'slicer_profile', newProfile ? `"${newProfile}"` : window.FCC_DELETE_EXTRA, 'Slicer Profile', () => {
+                    if (isNew && newProfile) {
+                        fetch('/api/external/fields/add_choice', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ id: filamentId, data: { extra: merged } }),
-                        }).then(r => r.json());
-                    })
-                    .then(saveRes => {
-                        if (!saveRes || !saveRes.success) {
-                            Swal.fire({
-                                target: document.getElementById('filamentModal') || document.body,
-                                icon: 'error',
-                                // The review of Group 67 (B4): a lost answer may have landed.
-                                title: saveRes && saveRes.may_have_saved ? "Couldn't tell whether it saved" : 'Save failed',
-                                text: (saveRes && saveRes.msg) || 'Spoolman rejected the update',
-                                background: '#1e1e1e', color: '#fff',
-                            });
-                            return;
-                        }
-                        if (isNew && newProfile) {
-                            fetch('/api/external/fields/add_choice', {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({ entity_type: 'filament', key: 'slicer_profile', new_choice: newProfile }),
-                            }).catch(() => {});
-                        }
-                        if (typeof showToast === 'function') {
-                            showToast('Slicer profile updated', 'success', 4000);
-                            // A clear Spoolman didn't take (the server says which).
-                            if (saveRes.warning) showToast(saveRes.warning, 'warning', 7000);
-                        }
-                        openFilamentDetails(filamentId, true);
-                    })
-                    .catch(err => {
-                        Swal.fire({
-                            target: document.getElementById('filamentModal') || document.body,
-                            icon: 'error',
-                            title: 'Save failed',
-                            text: (err && err.message) || 'Network error',
-                            background: '#1e1e1e', color: '#fff',
-                        });
-                    });
+                            body: JSON.stringify({ entity_type: 'filament', key: 'slicer_profile', new_choice: newProfile }),
+                        }).catch(() => {});
+                    }
+                    if (typeof showToast === 'function') showToast('Slicer profile updated', 'success', 4000);
+                });
             });
         });
 };
 
 // L17 — inline editor for the filament's "Swatch Printed" (sample_printed)
 // status. Mirrors promptEditSlicerProfile: a Swal targeted at the filament
-// modal, a sibling-preserving extras merge, then POST /api/update_filament.
+// modal, saved by _saveFilamentField.
 // The scan pipeline only ever SETS sample_printed=true (on a FIL: label
 // confirm, app.py); this Details-modal toggle is the only surface that can
 // set it to false or clear it to "unknown" independently of a scan.
@@ -928,6 +1014,8 @@ window.promptEditSampleStatus = (filamentId, currentValue) => {
     `).join('');
 
     let docKeyHandler = null;  // document-level arrow-nav handler; removed on close
+    let letScansGo = () => {};
+    _popupAsk += 1;
 
     Swal.fire({
         target: document.getElementById('filamentModal') || document.body,
@@ -950,9 +1038,14 @@ window.promptEditSampleStatus = (filamentId, currentValue) => {
         allowOutsideClick: false,
         didOpen: () => {
             const popup = Swal.getPopup();
+            if (window.fccHelpGivesWay) window.fccHelpGivesWay(popup);
             const hidden = popup.querySelector('#swal-sample-value');
             const list = popup.querySelector('#swal-sample-list');
             const items = list ? Array.from(list.querySelectorAll('.swal-sample-item')) : [];
+            letScansGo = _popupHoldsScans(popup, 'Swatch Printed?', {
+                win: document.getElementById('filamentModal'), boxes: [],
+                hint: 'Pick one and press Save, or press Cancel and then scan', cancel: () => Swal.close(),
+            });
             let idx = Math.max(0, items.findIndex(el => el.dataset.id === cur));
             const paint = () => {
                 items.forEach((el, i) => { el.style.background = (i === idx) ? '#444' : 'transparent'; });
@@ -963,8 +1056,10 @@ window.promptEditSampleStatus = (filamentId, currentValue) => {
             // Keyboard nav (CLAUDE.md idiom): ↑/↓ move the highlight; Enter saves and
             // Escape cancels via Swal's own handlers. Listen on document, not the
             // popup — Swal parks focus outside our list, so a popup-scoped listener
-            // never receives the keydown. Removed in didClose.
+            // never receives the keydown. Removed in willClose.
             docKeyHandler = (e) => {
+                // Another popup took its place, with no willClose: the arrows were dead on the whole page.
+                if (popup.isConnected === false) { document.removeEventListener('keydown', docKeyHandler, true); return; }
                 if (!items.length) return;
                 if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                     // Capture phase + stopImmediatePropagation so we beat Swal's own
@@ -978,7 +1073,8 @@ window.promptEditSampleStatus = (filamentId, currentValue) => {
             };
             document.addEventListener('keydown', docKeyHandler, true);
         },
-        didClose: () => {
+        willClose: () => {
+            letScansGo();
             if (docKeyHandler) document.removeEventListener('keydown', docKeyHandler, true);
         },
         preConfirm: () => {
@@ -990,53 +1086,14 @@ window.promptEditSampleStatus = (filamentId, currentValue) => {
         const choice = result.value;                  // 'true' | 'false' | ''
         if (choice === (currentValue || '')) return;  // unchanged → no-op
 
-        fetch(`/api/filaments/${filamentId}`)
-            .then(r => r.json())
-            .then(res => {
-                const filament = res && res.data ? res.data : null;
-                const merged = { ...((filament && filament.extra) || {}) };
-                // Send a raw JS boolean — spoolman_api.update_filament normalizes
-                // bools to the stored "true"/"false" form, matching the
-                // label-confirm write path. The clear sentinel takes it back to
-                // the "unknown" tri-state; a deleted key is KEPT (the server
-                // merges against the live record), so "Unknown / clear" used to
-                // leave it as it was (2026-10-21).
-                if (choice === 'true') merged.sample_printed = true;
-                else if (choice === 'false') merged.sample_printed = false;
-                else merged.sample_printed = window.FCC_DELETE_EXTRA;
-                return fetch('/api/update_filament', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ id: filamentId, data: { extra: merged } }),
-                }).then(r => r.json());
-            })
-            .then(saveRes => {
-                if (!saveRes || !saveRes.success) {
-                    Swal.fire({
-                        target: document.getElementById('filamentModal') || document.body,
-                        icon: 'error',
-                        // The review of Group 67 (B4): a lost answer may have landed.
-                        title: saveRes && saveRes.may_have_saved ? "Couldn't tell whether it saved" : 'Save failed',
-                        text: (saveRes && saveRes.msg) || 'Spoolman rejected the update',
-                        background: '#1e1e1e', color: '#fff',
-                    });
-                    return;
-                }
-                if (typeof showToast === 'function') {
-                    showToast('Swatch status updated', 'success', 4000);
-                    if (saveRes.warning) showToast(saveRes.warning, 'warning', 7000);
-                }
-                openFilamentDetails(filamentId, true);
-            })
-            .catch(err => {
-                Swal.fire({
-                    target: document.getElementById('filamentModal') || document.body,
-                    icon: 'error',
-                    title: 'Save failed',
-                    text: (err && err.message) || 'Network error',
-                    background: '#1e1e1e', color: '#fff',
-                });
-            });
+        // A raw JS boolean: spoolman_api.update_filament normalizes bools to the stored
+        // "true"/"false" form, matching the label-confirm write path. The clear sentinel
+        // takes it back to "unknown"; a key left out is KEPT (the server merges against the
+        // live record), so "Unknown / clear" used to leave it as it was (2026-10-21).
+        const value = choice === 'true' ? true : choice === 'false' ? false : window.FCC_DELETE_EXTRA;
+        _saveFilamentField(filamentId, 'sample_printed', value, 'Swatch Printed', () => {
+            if (typeof showToast === 'function') showToast('Swatch status updated', 'success', 4000);
+        });
     });
 };
 
@@ -1055,6 +1112,7 @@ window.promptEditSampleStatus = (filamentId, currentValue) => {
 // read that fails opens nothing.
 window.moveSpoolFromCard = (spoolId, from) => {
     const sid = String(spoolId);
+    const ask = ++_popupAsk;       // this card's, unless another's ✏️ is pressed while it is read
     const unread = (why) => {
         const msg = `Couldn't read #${sid} from Spoolman, so FCC can't show where it is: nothing was opened. `
             + `Try again in a few seconds`;
@@ -1074,6 +1132,7 @@ window.moveSpoolFromCard = (spoolId, from) => {
                 return;
             }
             if (!d || String(d.id) !== sid) { unread(); return; }
+            if (ask !== _popupAsk) return;
             if (from === 'search' && window.SearchEngine && window.SearchEngine.offcanvas) {
                 try { window.SearchEngine.offcanvas.hide(); } catch (_) { /* noop */ }
             }
@@ -1107,6 +1166,8 @@ window.moveSpoolFromCard = (spoolId, from) => {
 // fccForceMove, or here when its place list can't be read ('failed').
 window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
     const fromCard = !!(opts && opts.fromCard);
+    const ask = ++_popupAsk;
+    const gone = fromCard ? () => false : _windowGone('spoolModal', 'detail-id', spoolId);
     // Where it is drawn is decided as it opens, after the place list's read (review
     // round 2: a window closed during that read got the list drawn inside it, out of
     // sight, taking every Escape, and the weigh questions waiting behind it waited
@@ -1134,6 +1195,10 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
     (window.fetchT || fetch)('/api/locations')
         .then(r => r.json())
         .then(locs => {
+            if (ask !== _popupAsk || gone()) {
+                settled('cancelled');
+                return;
+            }
             // An answer that isn't a list is no place list (review round 4: FCC's own
             // answer for a locations.json it can't read, a 500 with a JSON error, drew
             // a list holding only "-- Unassigned --", and said nothing), as
@@ -1178,15 +1243,13 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                 title: 'Force Location Override',
                 html: `
                     <div class="text-start">
-                        <label class="form-label text-warning small mb-1">Search New Location</label>
+                        <label class="form-label text-warning small mb-1" for="swal-override-search">Find the new place</label>
                         <input type="text" id="swal-override-search" class="form-control bg-dark text-white border-warning mb-2" placeholder="Type to filter..." autocomplete="off">
                         <input type="hidden" id="swal-override-loc" value="${esc(defaultLoc)}">
                         <div id="swal-loc-list-container" class="border border-secondary rounded" style="max-height: 200px; overflow-y: auto; background: #111;">
                             ${listHtml}
                         </div>
-                        <small class="text-light mt-2 d-block">
-                            Bypasses scanning protocols to forcefully move the spool in the database.
-                        </small>
+                        <small class="text-light mt-2 d-block" id="swal-override-where" role="status"></small>
                     </div>
                 `,
                 showCancelButton: true,
@@ -1194,13 +1257,51 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                 background: '#1e1e1e',
                 color: '#fff',
                 confirmButtonText: 'Force Move',
+                // Its help (Group 73): the popup's own name, for the registry (help_texts.js).
+                customClass: { popup: 'fcc-force-location' },
                 allowEscapeKey: false,
                 allowOutsideClick: false,
                 didOpen: () => {
                     const popup = Swal.getPopup();
+                    if (window.fccHelpGivesWay) window.fccHelpGivesWay(popup);
                     const searchInput = popup.querySelector('#swal-override-search');
                     const hiddenInput = popup.querySelector('#swal-override-loc');
                     const items = popup.querySelectorAll('.swal-loc-item');
+                    if (window.fccCornerHelpHtml) popup.insertAdjacentHTML('beforeend', window.fccCornerHelpHtml('fcc-escape-confirm-overlay', 'window'));
+
+                    // Group 73: the picked place, drawn and said the same way whoever picks it. ↑ ↓
+                    // only highlighted a place, in the picked one's color, and Force Move sent the
+                    // spool to the place picked before (or back to the one it was in): a highlighted
+                    // place is the picked one now, and the line under the list names it.
+                    const whereLine = popup.querySelector('#swal-override-where');
+                    const letScansGo = _popupHoldsScans(popup, 'Force Location Override', {
+                        win: fromCard ? hostEl : document.getElementById('spoolModal'),
+                        hint: 'Pick the place in the list, or press Cancel and then scan',
+                        // It asks, as its button does; the label scanned again answers that yes (a
+                        // scanner's double read, inside 1.5 s, doesn't).
+                        cancel: () => {
+                            if (!confirmShowing()) { showConfirmOverlay(); return false; }
+                            if (Date.now() - askedAt < 1500) return false;
+                            Swal.close();
+                            return true;
+                        },
+                        boxes: ['swal-override-search'],
+                    });
+                    const sayWhere = () => {
+                        const id = hiddenInput.value;
+                        const item = Array.from(items).find((i) => i.getAttribute('data-id') === id);
+                        const name = item && item.textContent.trim();
+                        whereLine.textContent = id === defaultLoc
+                            ? (id && item ? `It is in ${name} now. Pick the place it goes to, then press Force Move.` : 'Pick the place it goes to, then press Force Move.')
+                            : (id ? `Force Move puts it in ${name}, without scanning its label.` : 'Force Move takes it out of its place, to Unassigned.');
+                    };
+                    const pick = (item) => {
+                        items.forEach(i => { i.style.background = 'transparent'; });
+                        item.style.background = '#444';
+                        hiddenInput.value = item.getAttribute('data-id');
+                        sayWhere();
+                    };
+                    sayWhere();
 
                     // Auto-focus the search input
                     searchInput.focus();
@@ -1240,7 +1341,7 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                     // handle.cleanup(). Same #fcc-escape-confirm-overlay /
                     // #fcc-escape-yes / #fcc-escape-no IDs are preserved for
                     // existing tests + selectors.
-                    let confirmHandle = null;
+                    let confirmHandle = null, askedAt = 0;
                     const hideConfirmOverlay = () => {
                         if (confirmHandle) {
                             try { confirmHandle.cleanup(); } catch (_) { /* noop */ }
@@ -1250,6 +1351,7 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                     };
                     const showConfirmOverlay = () => {
                         if (confirmHandle) return;
+                        askedAt = Date.now();
                         confirmHandle = window.mountOverlay({
                             id: 'fcc-escape-confirm-overlay',
                             tier: 'confirm',
@@ -1257,9 +1359,10 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                             initialFocus: '#fcc-escape-no',
                             onEscape: hideConfirmOverlay,
                             content: `
-                                <div style="background:#1e1e1e; color:#fff; border:2px solid #ffaa00; border-radius:8px; padding:20px 24px; text-align:center;">
-                                    <div style="font-size:1.2em; font-weight:bold; color:#fff; margin-bottom:6px;">Cancel Override?</div>
-                                    <div style="color:#ccc; font-size:0.9em; margin-bottom:12px;">Are you sure you want to close without saving?</div>
+                                <div style="position:relative; background:#1e1e1e; color:#fff; border:2px solid #ffaa00; border-radius:8px; padding:20px 24px; text-align:center;">
+                                    ${window.fccCornerHelpHtml ? window.fccCornerHelpHtml('fcc-escape-confirm-overlay') : ''}
+                                    <div style="font-size:1.2em; font-weight:bold; color:#fff; margin-bottom:6px; padding:0 2rem;">Cancel Override?</div>
+                                    <div style="color:#ccc; font-size:0.9em; margin-bottom:12px;">Close without moving the spool? It stays where it is.</div>
                                     <div style="display:flex; gap:10px; margin-top:8px; justify-content:center;">
                                         <button id="fcc-escape-yes" class="btn btn-danger btn-sm" style="min-width:100px;">Yes, close</button>
                                         <button id="fcc-escape-no" class="btn btn-secondary btn-sm" style="min-width:100px;">No, go back</button>
@@ -1290,7 +1393,9 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                     // confirmShowing — read from the handle's existence.
                     const confirmShowing = () => confirmHandle !== null;
 
+                    let pickedSinceTyping = false;
                     searchInput.addEventListener('input', (e) => {
+                        pickedSinceTyping = false;
                         const term = e.target.value.toLowerCase();
                         items.forEach(item => {
                             if (item.innerText.toLowerCase().includes(term)) item.style.display = 'block';
@@ -1303,9 +1408,14 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                     // user re-focuses the search input (e.g. after typing,
                     // clicking an item, then coming back to pick a different
                     // one), reveal the full list again — don't keep the prior
-                    // filter applied to a no-longer-relevant query.
+                    // filter applied to a no-longer-relevant query. Only after a
+                    // pick (Group 73): a window that closes over this one (its
+                    // help) hands the keyboard back here, and so does the browser
+                    // itself when the person comes back to it, and each emptied
+                    // the filter they were typing.
                     searchInput.addEventListener('focus', () => {
-                        if (searchInput.value === '') return; // nothing to clear
+                        if (!pickedSinceTyping || searchInput.value === '') return;
+                        pickedSinceTyping = false;
                         searchInput.value = '';
                         items.forEach(item => { item.style.display = 'block'; });
                         clearKbHighlight();
@@ -1314,9 +1424,8 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                     items.forEach(item => {
                         item.addEventListener('click', () => {
                             clearKbHighlight();
-                            items.forEach(i => i.style.background = 'transparent');
-                            item.style.background = '#444';
-                            hiddenInput.value = item.getAttribute('data-id');
+                            pick(item);
+                            pickedSinceTyping = true;
                         });
                         // 21.5 — double-click commits the override in one gesture
                         // (mouse equivalent of arrow+Enter): select this entry,
@@ -1326,9 +1435,7 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                         // unchanged — dblclick is purely a shortcut on top.
                         item.addEventListener('dblclick', () => {
                             clearKbHighlight();
-                            items.forEach(i => i.style.background = 'transparent');
-                            item.style.background = '#444';
-                            hiddenInput.value = item.getAttribute('data-id');
+                            pick(item);
                             if (confirmShowing()) return; // don't commit while the cancel-confirm overlay is up
                             Swal.clickConfirm();
                         });
@@ -1354,16 +1461,14 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                                 kbIndex = kbIndex - 1 < 0 ? visible.length - 1 : kbIndex - 1;
                             }
                             applyKbHighlight(visible, kbIndex);
+                            pick(visible[kbIndex]);
                             return;
                         }
 
                         if (e.key === 'Enter') {
                             e.preventDefault();
                             if (kbIndex >= 0 && kbIndex < visible.length) {
-                                const target = visible[kbIndex];
-                                items.forEach(i => i.style.background = 'transparent');
-                                target.style.background = '#444';
-                                hiddenInput.value = target.getAttribute('data-id');
+                                pick(visible[kbIndex]);
                                 clearKbHighlight();
                             }
                             return;
@@ -1378,6 +1483,8 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                     // its own onEscape (document-capture) handles the close; we let
                     // the event through by returning early so mountOverlay sees it.
                     const escKeyHandler = (e) => {
+                        // Another popup took its place, with no willClose.
+                        if (popup.isConnected === false) { popup.__fccEscCleanup(); return; }
                         if (e.key !== 'Escape') return;
                         // If the confirm overlay is already up, let mountOverlay's
                         // onEscape take it (it uses stopImmediatePropagation).
@@ -1390,13 +1497,11 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                         showConfirmOverlay();
                     };
                     window.addEventListener('keydown', escKeyHandler, true);
-                    // Drawn inside a window: it goes with that window (a Cancel, heard
-                    // as one), never left inside a closed window (review round 2).
-                    const onHostHidden = () => { try { Swal.close(); } catch (_) { /* noop */ } };
-                    if (hostEl) hostEl.addEventListener('hidden.bs.modal', onHostHidden);
+                    // Drawn inside a window, it goes with that window (a Cancel, heard as one):
+                    // _popupHoldsScans.
                     popup.__fccEscCleanup = () => {
+                        letScansGo();
                         window.removeEventListener('keydown', escKeyHandler, true);
-                        if (hostEl) hostEl.removeEventListener('hidden.bs.modal', onHostHidden);
                         if (confirmHandle) {
                             try { confirmHandle.cleanup(); } catch (_) { /* noop */ }
                             confirmHandle = null;
@@ -1416,6 +1521,7 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
                 willClose: () => {
                     // Detach the document-level Escape capture handler installed in didOpen.
                     const popup = Swal.getPopup();
+                    if (popup && window.fccCloseHelpFor) window.fccCloseHelpFor(popup);
                     if (popup && typeof popup.__fccEscCleanup === 'function') {
                         try { popup.__fccEscCleanup(); } catch (_) { /* noop */ }
                     }
@@ -1433,6 +1539,8 @@ window.promptEditLocation = (spoolId, currentLoc, opts = {}) => {
             });
         })
         .catch((e) => {
+            // Another ✏️ was pressed since, or the window is gone: nothing waits for this list.
+            if (ask !== _popupAsk || gone()) { settled('cancelled'); return; }
             // The place list didn't come: nothing opened, and nothing moved (it said nothing before).
             const words = `Couldn't read the list of places, so #${spoolId} wasn't moved. Try again in a moment.`;
             showToast(words, 'warning', 7000);
@@ -1567,12 +1675,12 @@ window.fccForceMove = (spoolId, newLoc, locs, opts = {}) => {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
         })
-        // Only a request that got no answer says "failed": an
-        // exception after a move landed only reaches the console.
+        // Only a request that got no answer says so: an exception after a
+        // move landed only reaches the console.
         .then(r => r.json())
         .then(x => x, (e) => {
             if (typeof setProcessing === 'function') setProcessing(false);
-            failWords = `Override failed: ${(e && e.message) || 'network error'}`;
+            failWords = window.fccNoAnswer(`#${spoolId} was moved`, 'Open the spool again to see where it is.', e);
             showToast(failWords, 'error', 7000);
             if (typeof onFail === 'function') { try { onFail(); } catch (e2) { console.error(e2); } }
             settle('failed');
@@ -2389,7 +2497,7 @@ const _askArchiveEmptyWeight = async (spoolId, filamentId, prefillWeight = null,
             if (!filOk) showToast(d && d.may_have_saved && d.msg ? d.msg
                 : `Save failed: ${d && d.msg ? d.msg : 'unknown'}`, 'error', 7000);
         } catch (e) {
-            showToast(`Save error: ${e.message || e}`, 'error', 7000);
+            showToast(window.fccNoAnswer('that weight was saved', 'Press Save weight again: it sends it again.', e), 'error', 7000);
         }
         if (!filOk) { saving = false; if (saveBtn) { saveBtn.disabled = false; saveBtn.innerText = 'Save weight'; } return; }
 
@@ -3746,7 +3854,10 @@ const _editfilOpenModal = (fil) => {
                     : `${isCreate ? 'Create' : 'Update'} failed: ${d && d.msg ? d.msg : 'unknown'}`);
             }
         } catch (e) {
-            showErr(`${isCreate ? 'Create' : 'Update'} error: ${e.message || e}`);
+            console.error(e);
+            showErr(isCreate
+                ? window.fccNoAnswer('the filament was created', 'Search for it before you press Save again.', e)
+                : window.fccNoAnswer('your changes were saved', 'Press Save again: it sends them again.', e));
         } finally {
             session.saving = false;
             saveBtn.disabled = false;
@@ -3840,9 +3951,10 @@ const _editfilShowEscapeConfirm = (bsModal) => {
         initialFocus: '#editfil-esc-no',
         onEscape: keep,
         content: `
-            <div style="background:#1e1e1e; color:#fff; border:2px solid #ff8800; border-radius:8px; padding:20px 24px;
+            <div style="position:relative; background:#1e1e1e; color:#fff; border:2px solid #ff8800; border-radius:8px; padding:20px 24px;
                         max-width:min(26.25rem, calc(100vw - 16px)); box-sizing:border-box; text-align:center;">
-                <div style="font-size:1.1em; font-weight:bold; margin-bottom:8px;">Close without saving?</div>
+                ${window.fccCornerHelpHtml ? window.fccCornerHelpHtml('editfil-esc-confirm') : ''}
+                <div style="font-size:1.1em; font-weight:bold; margin-bottom:8px; padding:0 2rem;">Close without saving?</div>
                 <div style="color:#ffc; margin-bottom:14px;">You have unsaved changes to this filament. Leave anyway?</div>
                 <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
                     <button type="button" id="editfil-esc-yes" class="btn btn-danger btn-sm" style="min-width:120px;">Close Anyway</button>
@@ -4044,6 +4156,31 @@ window.openAddFilamentForm = () => {
     _editfilOpenModal(null);
 };
 
+// A label scanned with the keyboard in one of Edit Filament's or Edit Manufacturer's boxes
+// goes on as a scan and the box keeps its text (Group 73's review: it was typed in, and
+// Save sent "AcmeID:57", or 20057 g for an empty spool of 200). A box that takes a web
+// address keeps one (a manufacturer's website is never a spool's QR); the three weights are
+// weight boxes (fcc-weight-box), which have the capture of their own. Nor does a scan's type-ahead
+// change a list there. Installed once at load (inv_core.js is loaded before this file).
+(function () {
+    if (typeof window.installFieldScanCapture !== 'function') return;
+    const takesLinks = (el) => el.type === 'url' || el.id === 'editfil-external-query';
+    window.installFieldScanCapture({
+        labels: true,
+        match: (el) => !!el && (el.tagName === 'TEXTAREA'
+                || (el.tagName === 'INPUT' && ['text', 'number', 'url'].includes(el.type)))
+            && !!el.closest && !!el.closest('#editFilamentModal, #vendorEditModal')
+            && !el.classList.contains('fcc-weight-box'),
+        keep: (text, el) => takesLinks(el)
+            && !(window.fccIsLabel && window.fccIsLabel(text) && !/^https?:/i.test(text))
+            && !(el.id === 'vendoredit-website' && /prusament\.com\/spool\//i.test(text)),
+    });
+    if (window.fccGuardDropdowns) window.fccGuardDropdowns(document.getElementById('editFilamentModal'), {
+        'editfil-color-direction': 'Color Direction', 'editfil-slicer-profile': 'Slicer Profile',
+        'editfil-external-source': 'Source', 'editfil-external-results': 'The list of what was found',
+    });
+})();
+
 
 // ----------------------------------------------------------------------
 // Buried delete UI (gear-icon dropdown → a two-step question).
@@ -4059,7 +4196,7 @@ window.openAddFilamentForm = () => {
 // keyboard starts on Cancel at step 1 and in the typed box at step 2. Step 2 mounts on
 // the same id, which takes step 1 down.
 let _deleteBoxCapture = false;
-const _renderDeleteOverlay = (overlayId, hostId, { title, body, requireText, confirmLabel, onConfirm }) => {
+const _renderDeleteOverlay = ({ overlayId, hostId, title, body, requireText, confirmLabel, onConfirm }) => {
     const inputId = `${overlayId}-input`;
     const errId = `${overlayId}-err`;
     // A scan typed into the typed box goes to the scan path, the box keeping what it
@@ -4083,10 +4220,11 @@ const _renderDeleteOverlay = (overlayId, hostId, { title, body, requireText, con
     };
     const content = `
         <div class="fcc-delete-panel" role="alertdialog" aria-modal="true" aria-label="Delete"
-             style="background:#1e1e1e; color:#fff; border:2px solid #dc3545; border-radius:8px; padding:24px min(28px, 4vw);
+             style="position:relative; background:#1e1e1e; color:#fff; border:2px solid #dc3545; border-radius:8px; padding:24px min(28px, 4vw);
                     width:min(34rem, calc(100vw - 16px)); box-sizing:border-box; display:flex; flex-direction:column;
                     align-items:center; gap:14px; text-align:center;">
-            <div style="font-size:1.3em; font-weight:bold; color:#ff8888;">${title}</div>
+            ${window.fccCornerHelpHtml ? window.fccCornerHelpHtml(overlayId) : ''}
+            <div style="font-size:1.3em; font-weight:bold; color:#ff8888; padding:0 2rem;">${title}</div>
             <div style="color:#ddd; font-size:0.95em;">${body}</div>
             ${requireText ? `
                 <div style="display:flex; flex-direction:column; gap:6px; align-items:center;">
@@ -4176,16 +4314,18 @@ const _renderDeleteOverlay = (overlayId, hostId, { title, body, requireText, con
 const _showDeleteSpoolFlow = (spoolId) => {
     if (!spoolId) return;
     // Step 1 — broad warning, no type-to-confirm.
-    _renderDeleteOverlay('fcc-spool-delete-overlay', 'spoolModal', {
+    _renderDeleteOverlay({
+        overlayId: 'fcc-spool-delete-overlay', hostId: 'spoolModal',
         title: '⚠️ Delete this spool?',
-        body: `This will permanently delete <strong>Spool #${spoolId}</strong> from Spoolman. This action cannot be undone.`,
+        body: `${_nameShown('spool', spoolId, `This deletes #${spoolId} for good.`)} There is no Undo.`,
         requireText: null,
         confirmLabel: 'Continue →',
         onConfirm: async () => {
             // Step 2 — type-the-id confirmation.
-            _renderDeleteOverlay('fcc-spool-delete-overlay', 'spoolModal', {
+            _renderDeleteOverlay({
+                overlayId: 'fcc-spool-delete-overlay', hostId: 'spoolModal',
                 title: '🗑️ Final confirmation',
-                body: `Type the spool ID to confirm permanent deletion of <strong>Spool #${spoolId}</strong>.`,
+                body: _nameShown('spool', spoolId, `Type the spool's number to delete #${spoolId} for good.`),
                 requireText: String(spoolId),
                 confirmLabel: 'Delete forever',
                 // A refusal comes back as { error }, said on the question (and in a
@@ -4193,7 +4333,7 @@ const _showDeleteSpoolFlow = (spoolId) => {
                 onConfirm: async () => {
                     try {
                         const r = await fetch(`/api/spool/${spoolId}`, { method: 'DELETE' });
-                        const j = await r.json().catch(() => ({}));
+                        const j = await r.json();       // an error page: the catch below
                         if (!r.ok || !j.success) {
                             const err = `Delete failed: ${(j && j.error) || `HTTP ${r.status}`}`;
                             showToast(err, 'error', 7000);
@@ -4203,7 +4343,8 @@ const _showDeleteSpoolFlow = (spoolId) => {
                         if (typeof modals !== 'undefined' && modals.spoolModal) modals.spoolModal.hide();
                         document.dispatchEvent(new CustomEvent('inventory:sync-pulse'));
                     } catch (e) {
-                        const err = `Delete failed: ${e.message || e}`;
+                        console.error(e);
+                        const err = window.fccNoAnswer(`#${spoolId} was deleted`, 'Close this and look for it before you try again.', e);
                         showToast(err, 'error', 7000);
                         return { error: err };
                     }
@@ -4289,17 +4430,18 @@ const _showMergeFilamentFlow = async (sourceFilamentId) => {
     const cancelBtnId = 'fcc-merge-cancel';
 
     const pickerHtml = `
-        <div style="background:#222; color:#fff; border:1px solid #555; border-radius:8px;
+        <div style="position:relative; background:#222; color:#fff; border:1px solid #555; border-radius:8px;
                     padding:20px 22px; min-width:min(26.25rem,94vw); max-width:35rem;
                     box-shadow:0 8px 32px rgba(0,0,0,0.55);">
-            <h5 style="margin:0 0 8px; color:#5dd0ff;">🔗 Merge filament</h5>
+            ${window.fccCornerHelpHtml ? window.fccCornerHelpHtml('fcc-merge-filament-overlay', 'window') : ''}
+            <h5 style="margin:0 0 8px; color:#5dd0ff; padding-right:2rem;">🔗 Merge filament</h5>
             <div style="color:#ccc; font-size:0.9em; margin-bottom:12px;">
-                Re-parent all spools from <strong>${esc(srcLabel)}</strong>
+                Moves every spool of <strong>${esc(srcLabel)}</strong>
                 (<strong>${srcSpoolCount}</strong> spool${srcSpoolCount === 1 ? '' : 's'},
-                incl. archived) onto another filament, then delete this filament.
+                archived ones too) to another filament, then deletes this one.
             </div>
             <label for="${inputId}" style="display:block; font-size:0.85em; color:#aaa; margin-bottom:4px;">
-                Target filament (start typing brand / material / color or <code>#id</code>):
+                The filament to keep (type a brand, a material or a name, or its number):
             </label>
             <input id="${inputId}" type="text" list="${datalistId}" autocomplete="off"
                 placeholder="e.g. #42 or Hatchbox PLA"
@@ -4346,14 +4488,12 @@ const _showMergeFilamentFlow = async (sourceFilamentId) => {
 
     cancelBtn.addEventListener('click', () => handle.cleanup());
     continueBtn.addEventListener('click', () => {
+        const own = (input.value || '').trim().match(/^#?(\d+)\b/);
         const tgt = resolveTarget();
         if (!tgt) {
-            errEl.textContent = 'Pick a filament from the list (or type its #id).';
+            errEl.textContent = own && own[1] === String(srcId) ? 'That is this same filament: pick another.'
+                : 'Pick a filament from the list, or type its number, like #42.';
             input.focus();
-            return;
-        }
-        if (String(tgt.id) === srcId) {
-            errEl.textContent = "Target can't be the same filament.";
             return;
         }
         _showMergeConfirmStep(srcId, srcLabel, tgt, srcSpoolCount, filamentModalEl);
@@ -4414,10 +4554,11 @@ const _showMergeConfirmStep = (srcId, srcLabel, target, spoolCount, hostModalEl)
     const goBtnId = 'fcc-merge-confirm-go';
 
     const html = `
-        <div style="background:#222; color:#fff; border:1px solid #ff9955; border-radius:8px;
+        <div style="position:relative; background:#222; color:#fff; border:1px solid #ff9955; border-radius:8px;
                     padding:20px 22px; min-width:min(26.25rem,94vw); max-width:35rem;
                     box-shadow:0 8px 32px rgba(0,0,0,0.55);">
-            <h5 style="margin:0 0 8px; color:#ffaa55;">⚠️ Confirm merge</h5>
+            ${window.fccCornerHelpHtml ? window.fccCornerHelpHtml('fcc-merge-confirm-overlay') : ''}
+            <h5 style="margin:0 0 8px; color:#ffaa55; padding-right:2rem;">⚠️ Confirm merge</h5>
             <div style="color:#ddd; font-size:0.92em; margin-bottom:10px;">
                 <strong>${spoolCount}</strong> spool${spoolCount === 1 ? '' : 's'}
                 (including archived) will move from
@@ -4488,7 +4629,7 @@ const _showMergeConfirmStep = (srcId, srcLabel, target, spoolCount, hostModalEl)
             const r = await fetch(`/api/filament/${srcId}/merge_into/${target.id}`, {
                 method: 'POST',
             });
-            const j = await r.json().catch(() => ({}));
+            const j = await r.json();       // an error page: the catch below
             if (!r.ok || !j.success) {
                 const left = Array.isArray(j && j.spool_errors) ? j.spool_errors : [];
                 if (left.length) {
@@ -4505,15 +4646,17 @@ const _showMergeConfirmStep = (srcId, srcLabel, target, spoolCount, hostModalEl)
             }
             const n = (j.reparented_spool_ids || []).length;
             showToast(
-                `Merged ${srcLabel} → ${tgtLabel} (${n} spool${n === 1 ? '' : 's'} re-parented)`,
+                `Merged ${srcLabel} → ${tgtLabel} (${n} spool${n === 1 ? '' : 's'} moved)`,
                 'success', 4000,
             );
             handle.cleanup();
             if (typeof modals !== 'undefined' && modals.filamentModal) modals.filamentModal.hide();
             document.dispatchEvent(new CustomEvent('inventory:sync-pulse'));
         } catch (err) {
-            showToast(`Merge failed: ${err.message || err}`, 'error', 7000);
-            refused(err.message || err);
+            console.error(err);
+            const words = window.fccNoAnswer('they were merged', `Close this and look for filament #${srcId} before you try again.`, err);
+            showToast(words, 'error', 7000);
+            refused(words, true);
         }
     });
     input.addEventListener('keydown', (e) => {
@@ -4538,18 +4681,20 @@ const _showDeleteFilamentFlow = (filamentId, childSpoolCount, archivedCount = 0)
     const cascadeNote = childSpoolCount > 0
         ? `<div style="color:#ffaa55; font-weight:bold;">⚠️ This filament has ${childSpoolCount} spool${childSpoolCount === 1 ? '' : 's'}${archivedNote}. Deleting it will also permanently delete ${childSpoolCount === 1 ? 'that spool' : 'all of them'}.</div>`
         : '';
-    _renderDeleteOverlay('fcc-filament-delete-overlay', 'filamentModal', {
+    _renderDeleteOverlay({
+        overlayId: 'fcc-filament-delete-overlay', hostId: 'filamentModal',
         title: '⚠️ Delete this filament?',
-        body: `${cascadeNote}<div style="margin-top:8px;">This will permanently delete <strong>Filament #${filamentId}</strong> from Spoolman. This action cannot be undone.</div>`,
+        body: `${cascadeNote}<div style="margin-top:8px;">${_nameShown('filament', filamentId, `This deletes filament #${filamentId} for good.`)} There is no Undo.</div>`,
         requireText: null,
         confirmLabel: 'Continue →',
         onConfirm: async () => {
             const requireText = childSpoolCount > 0 ? 'CONFIRM' : String(filamentId);
-            _renderDeleteOverlay('fcc-filament-delete-overlay', 'filamentModal', {
+            _renderDeleteOverlay({
+                overlayId: 'fcc-filament-delete-overlay', hostId: 'filamentModal',
                 title: '🗑️ Final confirmation',
                 body: childSpoolCount > 0
-                    ? `Cascade delete will remove <strong>Filament #${filamentId}</strong> and its <strong>${childSpoolCount}</strong> child spool${childSpoolCount === 1 ? '' : 's'}${archivedCount ? ` (${archivedCount === childSpoolCount ? (childSpoolCount === 1 ? 'archived' : 'all archived') : `${archivedCount} archived`})` : ''}.`
-                    : `Type the filament ID to confirm permanent deletion of <strong>Filament #${filamentId}</strong>.`,
+                    ? `${_nameShown('filament', filamentId, `This deletes filament #${filamentId}`)} and its <strong>${childSpoolCount}</strong> spool${childSpoolCount === 1 ? '' : 's'}${archivedCount ? ` (${archivedCount === childSpoolCount ? (childSpoolCount === 1 ? 'archived' : 'all archived') : `${archivedCount} archived`})` : ''}.`
+                    : _nameShown('filament', filamentId, `Type the filament's number to delete #${filamentId} for good.`),
                 requireText,
                 confirmLabel: 'Delete forever',
                 // A refusal comes back as { error }, said on the question (and in a
@@ -4557,7 +4702,7 @@ const _showDeleteFilamentFlow = (filamentId, childSpoolCount, archivedCount = 0)
                 onConfirm: async () => {
                     try {
                         const r = await fetch(`/api/filament/${filamentId}`, { method: 'DELETE' });
-                        const j = await r.json().catch(() => ({}));
+                        const j = await r.json();       // an error page: the catch below
                         if (!r.ok || !j.success) {
                             const err = `Delete failed: ${(j && j.error) || `HTTP ${r.status}`}`;
                             showToast(err, 'error', 7000);
@@ -4565,13 +4710,15 @@ const _showDeleteFilamentFlow = (filamentId, childSpoolCount, archivedCount = 0)
                         }
                         const cascade = (j.deleted_spool_ids || []).length;
                         const msg = cascade > 0
-                            ? `Filament #${filamentId} deleted (${cascade} child spool${cascade === 1 ? '' : 's'} too)`
+                            ? `Filament #${filamentId} deleted, and its ${cascade} spool${cascade === 1 ? '' : 's'}`
                             : `Filament #${filamentId} deleted`;
                         showToast(msg, 'success', 4000);
                         if (typeof modals !== 'undefined' && modals.filamentModal) modals.filamentModal.hide();
                         document.dispatchEvent(new CustomEvent('inventory:sync-pulse'));
                     } catch (e) {
-                        const err = `Delete failed: ${e.message || e}`;
+                        console.error(e);
+                        const err = window.fccNoAnswer(`filament #${filamentId} was deleted`,
+                            'Close this and look for it before you try again.', e);
                         showToast(err, 'error', 7000);
                         return { error: err };
                     }
@@ -5128,6 +5275,11 @@ window.vendorEditSave = () => {
         body: JSON.stringify({ data }),
     })
         .then(r => r.json().then(j => ({ ok: r.ok, body: j })))
+        .catch((e) => {
+            throw Object.assign(new Error(isCreate
+                ? window.fccNoAnswer(`${name} was added`, 'Press Save again: if it was, FCC says it is there already.', e)
+                : window.fccNoAnswer('your changes were saved', 'Press Save again: it sends them again.', e)), { unsure: true });
+        })
         .then(({ ok, body }) => {
             if (!ok || !body.success) {
                 throw new Error(body && body.msg ? body.msg : 'Spoolman rejected the request');
@@ -5158,7 +5310,7 @@ window.vendorEditSave = () => {
             // A hold set while the Save was out keeps its words: the Save's own failure
             // goes after them (review round 5, R5P1).
             if (_vendorEditHeld && errEl && !errEl.classList.contains('d-none') && errEl.innerText) {
-                errEl.innerText = `${errEl.innerText} The Save didn't go through either: ${msg}`;
+                errEl.innerText = `${errEl.innerText} ${e.unsure ? '' : "The Save didn't go through either: "}${msg}`;
                 showToast(msg, 'error', 7000);
             } else {
                 showErr(msg);

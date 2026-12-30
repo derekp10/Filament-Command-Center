@@ -388,7 +388,7 @@ def test_the_legacy_label_read_again_is_named_as_itself(page61, label):
     _type(page61, label, 1)
     p = _picker(page61)
     assert p["open"] and p["held"] == [], p
-    assert "That is legacy label 120, which this question is about" in p["flash"], p
+    assert "That is the old label 120, which this question is about" in p["flash"], p
     assert _ids(page61) == [["LEG:120", "barcode"]] and _buffer(page61) == ""
 
 

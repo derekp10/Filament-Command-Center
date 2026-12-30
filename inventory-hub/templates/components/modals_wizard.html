@@ -231,7 +231,7 @@
                             <div class="col-md-3">
                                 <label class="form-label small text-secondary mb-1">Net Weight (g)</label>
                                 <input type="number" class="form-control bg-dark text-white border-secondary"
-                                    id="wiz-fil-weight" placeholder="1000">
+                                    id="wiz-fil-weight" placeholder="1000" oninput="window.wizardNetWeightTyped(true)">
                             </div>
                             <div class="col-md-3">
                                 <label class="form-label small text-secondary mb-1" title="Tare weight of the spool">Spool
@@ -414,7 +414,7 @@
                                 </label>
                                 <input type="number" class="form-control bg-dark text-white border-secondary"
                                     id="wiz-spool-empty_weight" placeholder="(Inherited)"
-                                    onkeyup="window.wizardCalcUsedWeight()">
+                                    oninput="window.wizardEmptyWeightTyped()">
                             </div>
                             <div class="col-md-4">
                                 <label class="form-label small text-secondary mb-1"
@@ -422,31 +422,31 @@
                                     Net Wt (g)</label>
                                 <input type="number" class="form-control bg-dark text-white border-secondary"
                                     id="wiz-spool-initial_weight" placeholder="(Inherits Filament)"
-                                    onkeyup="window.wizardCalcUsedWeight()">
+                                    oninput="window.wizardNetWeightTyped(false)">
                             </div>
                             <div class="col-md-4">
                                 <label class="form-label small text-secondary mb-1"
                                     title="Put an already-used spool on a scale and enter its total weight here.">Scale
                                     Gross Wt (g)</label>
                                 <input type="number" class="form-control bg-dark text-info border-info" id="wiz-spool-scale"
-                                    placeholder="Calculate used..." onkeyup="window.wizardCalcUsedWeight()">
+                                    placeholder="Calculate used..." oninput="window.wizardCalcUsedWeight()">
                                 <div id="wiz-spool-scale-note" class="text-warning" role="status"
                                     style="display: none; font-size: var(--fcc-fs-small); margin-top: 4px;"></div>
                             </div>
                             <div class="col-md-4" id="container-wiz-spool-recent-usage" style="display: none;">
                                 <label class="form-label small text-danger mb-1 fw-bold" title="Manually log filament used on latest print">+ Add Printed Wt (g)</label>
                                 <input type="number" class="form-control bg-dark text-danger border-danger fw-bold"
-                                    id="wiz-spool-recent-usage" placeholder="e.g. 150" onkeyup="window.wizardCalcFromRecentUsage()">
+                                    id="wiz-spool-recent-usage" placeholder="e.g. 150" oninput="window.wizardCalcFromRecentUsage()">
                             </div>
                             <div class="col-md-4">
                                 <label class="form-label small text-secondary mb-1 text-success">Remaining Wt (g)</label>
                                 <input type="number" class="form-control bg-dark text-success border-success fw-bold"
-                                    id="wiz-spool-remaining" placeholder="Calc..." onkeyup="window.wizardCalcUsedFromRemaining()">
+                                    id="wiz-spool-remaining" placeholder="Calc..." oninput="window.wizardCalcUsedFromRemaining()">
                             </div>
                             <div class="col-md-4">
                                 <label class="form-label small text-secondary mb-1">Total Used Wt (g)</label>
                                 <input type="number" class="form-control bg-dark text-white border-secondary"
-                                    id="wiz-spool-used" value="0" onkeyup="window.wizardCalcRemainingFromUsed()">
+                                    id="wiz-spool-used" value="0" oninput="window.wizardCalcRemainingFromUsed()">
                             </div>
                         </div>
                     </div>

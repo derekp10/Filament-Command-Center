@@ -37,25 +37,25 @@
 </script>
 
 <script src="{{ url_for('static', filename='js/NoSleep.min.js') }}"></script>
-<script src="{{ url_for('static', filename='js/modules/overlay_mount.js') }}?v=1.4"></script>
+<script src="{{ url_for('static', filename='js/modules/overlay_mount.js') }}?v=1.5"></script>
 <script src="{{ url_for('static', filename='js/modules/choice_validation.js') }}?v=1.0"></script>
-<script src="{{ url_for('static', filename='js/modules/inv_core.js') }}?v=3.4"></script>
-<script src="{{ url_for('static', filename='js/modules/ui_builder.js') }}?v=2.5"></script>
+<script src="{{ url_for('static', filename='js/modules/inv_core.js') }}?v=3.5"></script>
+<script src="{{ url_for('static', filename='js/modules/ui_builder.js') }}?v=2.6"></script>
 <script src="{{ url_for('static', filename='js/modules/weight_utils.js') }}?v=2"></script>
-<script src="{{ url_for('static', filename='js/modules/empty_weight_field.js') }}?v=4"></script>
-<script src="{{ url_for('static', filename='js/modules/weight_entry.js') }}?v=2"></script>
-<script src="{{ url_for('static', filename='js/modules/inv_wizard.js') }}?v=53"></script>
+<script src="{{ url_for('static', filename='js/modules/empty_weight_field.js') }}?v=5"></script>
+<script src="{{ url_for('static', filename='js/modules/weight_entry.js') }}?v=3"></script>
+<script src="{{ url_for('static', filename='js/modules/inv_wizard.js') }}?v=54"></script>
 
-<script src="{{ url_for('static', filename='js/modules/inv_details.js') }}?v=5.4"></script>
+<script src="{{ url_for('static', filename='js/modules/inv_details.js') }}?v=5.5"></script>
 <!-- Group 66.9: Merge manufacturers (the window and its question), opened from the manufacturer
      editor in inv_details.js; it registers its keys at load (the registerShortcut shim above). -->
 <script src="{{ url_for('static', filename='js/modules/inv_vendor_merge.js') }}?v=1.8"></script>
 
-<script src="{{ url_for('static', filename='js/modules/inv_queue.js') }}?v=2.2"></script>
+<script src="{{ url_for('static', filename='js/modules/inv_queue.js') }}?v=2.3"></script>
 <!-- Group 70b.3: the label printers' print jobs (the list at the top of the print queue window,
      the Stop question), print at once and Settings' label printers. After inv_queue.js, whose
      window.labelQueue it reads at a press. -->
-<script src="{{ url_for('static', filename='js/modules/inv_label_print.js') }}?v=2.3"></script>
+<script src="{{ url_for('static', filename='js/modules/inv_label_print.js') }}?v=2.4"></script>
 <!-- Group 70c: 📍 Location label defaults (Settings' kinds list, Edit Location's own default). -->
 <script src="{{ url_for('static', filename='js/modules/inv_label_sets.js') }}?v=1.2"></script>
 <!-- Group 71.5: 🎨 Location badge colors (Settings). -->
@@ -72,23 +72,23 @@
 
 <!-- Item 3.6: shared spool-disambiguation picker. Loads after inv_queue.js so
      the picker's "🖨️ Print new label" path can call window.addToQueue. -->
-<script src="{{ url_for('static', filename='js/modules/duplicate_picker.js') }}?v=1.7"></script>
+<script src="{{ url_for('static', filename='js/modules/duplicate_picker.js') }}?v=1.8"></script>
 
-<script src="{{ url_for('static', filename='js/modules/inv_loc_mgr.js') }}?v=1.14"></script>
+<script src="{{ url_for('static', filename='js/modules/inv_loc_mgr.js') }}?v=1.15"></script>
 
-<script src="{{ url_for('static', filename='js/modules/inv_search.js') }}?v=1.6"></script>
+<script src="{{ url_for('static', filename='js/modules/inv_search.js') }}?v=1.7"></script>
 <!-- Group 49.2a: the ⚠️ Low-stock list, opened by the title bar's ⚠️ count
      (Group 57.2) and the search panel's button. -->
-<script src="{{ url_for('static', filename='js/modules/inv_stock.js') }}?v=1.5"></script>
+<script src="{{ url_for('static', filename='js/modules/inv_stock.js') }}?v=1.6"></script>
 <!-- Group 58.4: the 🧺 Loose spools list, opened from the Locations window (and,
      with tier 'confirm', from the audit panel). -->
-<script src="{{ url_for('static', filename='js/modules/inv_loose.js') }}?v=1.3"></script>
+<script src="{{ url_for('static', filename='js/modules/inv_loose.js') }}?v=1.4"></script>
 <!-- Group 69.1: 📦 Archive lost spools, opened from the Unknown list's view. -->
 <script src="{{ url_for('static', filename='js/modules/inv_lost_archive.js') }}?v=1.0"></script>
 <!-- Group 58 (Derek's answers of 2026-11-03, A2): 🔎 Find a spool, opened over the
      audit panel (its button and its / key). -->
-<script src="{{ url_for('static', filename='js/modules/inv_audit_find.js') }}?v=1.2"></script>
-<script src="{{ url_for('static', filename='js/modules/inv_cmd.js') }}?v=4.3"></script>
+<script src="{{ url_for('static', filename='js/modules/inv_audit_find.js') }}?v=1.3"></script>
+<script src="{{ url_for('static', filename='js/modules/inv_cmd.js') }}?v=4.4"></script>
 <script src="{{ url_for('static', filename='js/modules/inv_weigh_out.js') }}?v=2.12"></script>
 
 <!-- Phase 3: Quick-Swap. It reads the printers' toolheads (inv_core.js's
@@ -99,14 +99,14 @@
 <!-- Group 40.1: the shared slot picker (box / printer / return). After inv_cmd.js
      (processScan calls window.routePickerScan at scan time) and before
      shortcuts_registry.js (it registers its keys after DOMContentLoaded). -->
-<script src="{{ url_for('static', filename='js/modules/slot_picker.js') }}?v=1.4"></script>
+<script src="{{ url_for('static', filename='js/modules/slot_picker.js') }}?v=1.5"></script>
 <script src="{{ url_for('static', filename='js/modules/inv_printer_status.js') }}?v=1.9"></script>
 <!-- Cancelled-print partial-deduct preview/confirm overlay (FilaBridge §9.7). -->
-<script src="{{ url_for('static', filename='js/modules/cancel_review.js') }}?v=1.11"></script>
-<script src="{{ url_for('static', filename='js/modules/shortcuts_registry.js') }}?v=1.10"></script>
+<script src="{{ url_for('static', filename='js/modules/cancel_review.js') }}?v=1.12"></script>
+<script src="{{ url_for('static', filename='js/modules/shortcuts_registry.js') }}?v=1.11"></script>
 <!-- Group 55.3: the in-app help's words, one entry per daily dialog. After
      shortcuts_registry.js, whose window.registerHelp each entry calls. -->
-<script src="{{ url_for('static', filename='js/modules/help_texts.js') }}?v=3.5"></script>
+<script src="{{ url_for('static', filename='js/modules/help_texts.js') }}?v=3.6"></script>
 <!-- Shared drag-to-park engine for the search FAB + Activity-Log pill. Must load
      before fab_drag.js, which wires both affordances to window.makeDraggablePill. -->
 <script src="{{ url_for('static', filename='js/modules/draggable_pill.js') }}?v=1.2"></script>
@@ -114,8 +114,8 @@
      21.1 + movable log pill 2026-06-15). Loads after inv_search.js (SearchEngine),
      shortcuts_registry.js (registerShortcut), and draggable_pill.js. -->
 <script src="{{ url_for('static', filename='js/modules/fab_drag.js') }}?v=1.5"></script>
-<script src="{{ url_for('static', filename='js/modules/inv_config.js') }}?v=1.8"></script>
-<script src="{{ url_for('static', filename='js/modules/inv_settings.js') }}?v=1.10"></script>
+<script src="{{ url_for('static', filename='js/modules/inv_config.js') }}?v=1.9"></script>
+<script src="{{ url_for('static', filename='js/modules/inv_settings.js') }}?v=1.11"></script>
 <!-- Readability (2026-10-21): the per-browser Text size, changed live from
      Settings -> 🖥️ This Browser. dashboard.html's <head> applies the stored size
      before the first paint; this module only handles a change. -->
@@ -413,7 +413,9 @@
             // weight capture, data-fcc-weight-keys). A radio stays its own: the
             // Low stock reasons read their scans themselves (inv_stock.js).
             const t = e.target;
-            if (t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && t.type !== 'checkbox')) return;
+            // A color box holds no text either (the search panel's kept the keyboard after a
+            // pick, and the next scan was lost: Group 73's review).
+            if (t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && t.type !== 'checkbox' && t.type !== 'color')) return;
 
             // A modifier combo is an APP SHORTCUT, never scanner output — a
             // barcode scanner types plain characters. Without this, Ctrl+C to
@@ -430,7 +432,7 @@
                 // Enter (window.enterIsAScan) still ends the scan, wherever the
                 // focus is, and presses nothing. A key a person left in the
                 // buffer goes with their press, so it can't start the next scan.
-                if (t.matches && t.matches('button, a[href], [role="button"], summary')
+                if (t.matches && t.matches('button, a[href], [role="button"], summary, input[type="color"]')
                     && !(window.enterIsAScan && window.enterIsAScan())) {
                     state.scanBuffer = "";
                     state.scanStartTime = 0;
@@ -486,7 +488,7 @@
                 // Audit behind the shortcut list, where nobody could see the focus, and
                 // the audit's scans went with it).
                 if (e.key === ' ' && !state.scanBuffer) {
-                    if (t.matches && t.matches('button, a[href], [role="button"], summary, input[type="checkbox"]')
+                    if (t.matches && t.matches('button, a[href], [role="button"], summary, input[type="checkbox"], input[type="color"]')
                         && !mouseCouldReach(t)) e.preventDefault();
                     return;
                 }
@@ -498,7 +500,7 @@
                 // a Space, pressed Cancel Audit or Park behind the shortcut list).
                 // Kept from the browser only: it still joins the buffer below.
                 if (e.key === ' ' && t.matches
-                    && t.matches('button, a[href], [role="button"], summary, input[type="checkbox"]')
+                    && t.matches('button, a[href], [role="button"], summary, input[type="checkbox"], input[type="color"]')
                     && ((window.scanIsArriving && window.scanIsArriving()) || !mouseCouldReach(t))) {
                     e.preventDefault();
                 }

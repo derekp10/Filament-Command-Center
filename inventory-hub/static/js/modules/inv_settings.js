@@ -22,6 +22,9 @@
     // Mirrors config_schema.SECRET_SENTINEL. GET returns this (not the plaintext)
     // for a set secret; sending it back on save means "leave unchanged".
     const SECRET_SENTINEL = '__secret_set__';
+    const SECRET_IS_SET = '•••••••• (set — blank keeps it)';
+    // A save whose answer never came may have landed: the page says it can't tell.
+    const _noAnswer = (e) => window.fccNoAnswer('that was saved', 'Open ⚙️ Settings again to see what it has.', e);
 
     function readClient(key, fallback) {
         try {
@@ -52,7 +55,7 @@
         }
         if (f.type === 'select') {
             const opts = (f.choices || []).map((c) =>
-                `<option value="${_esc(c)}" ${String(value) === String(c) ? 'selected' : ''}>${_esc(c)}</option>`).join('');
+                `<option value="${_esc(c)}" ${String(value) === String(c) ? 'selected' : ''}>${_esc((f.choice_labels || {})[c] || c)}</option>`).join('');
             return `<select class="form-select form-select-sm cfgset-input bg-dark text-white border-secondary" ${data} style="max-width:240px;">${opts}</select>`;
         }
         if (f.type === 'secret') {
@@ -69,7 +72,7 @@
                 <input class="form-control form-control-sm cfgset-input bg-dark text-white border-secondary"
                        type="text" ${data} value="" autocapitalize="off" autocorrect="off" spellcheck="false"
                        style="max-width:200px; -webkit-text-security:disc;"
-                       placeholder="${isSet ? '•••••••• (set — blank keeps it)' : '(not set)'}">
+                       placeholder="${isSet ? SECRET_IS_SET : '(not set)'}">
                 <button type="button" class="btn btn-sm btn-outline-secondary cfgset-eye" tabindex="-1" title="Show / hide">👁</button>
             </div>`;
         }
@@ -130,8 +133,15 @@
             <span class="small" id="cfgset-status" style="color:rgba(255,255,255,0.6);"></span>
         </div>`;
         host.innerHTML = html;
+        // What Save compares with is what the control shows: a select or a switch can show
+        // something else than the value it was drawn from (none stored, or a choice it
+        // doesn't offer).
+        host.querySelectorAll('.cfgset-input').forEach((el) => {
+            if (el.dataset.type !== 'secret') el.dataset.initial = String(el.dataset.type === 'bool' ? el.checked : el.value);
+        });
         const saveBtn = document.getElementById('cfgset-save');
-        if (saveBtn) saveBtn.addEventListener('click', save);
+        // A double click's second press found nothing left to save, and said so beside "Settings saved".
+        if (saveBtn) saveBtn.addEventListener('click', window.fccClosingClick ? window.fccClosingClick(save) : () => save());
         host.querySelectorAll('.cfgset-eye').forEach((btn) => {
             btn.addEventListener('click', () => {
                 const inp = btn.parentElement.querySelector('.cfgset-input');
@@ -151,31 +161,35 @@
         const btn = document.getElementById('cfgset-save');
         const serverValues = {};
         let reservedHit = false;
+        const sentFrom = [], secrets = [];
         let clientAttempted = false, clientFailed = false;
         host.querySelectorAll('.cfgset-input').forEach((el) => {
             const key = el.dataset.key;
             const type = el.dataset.type;
             const scope = el.dataset.scope;
             if (type === 'secret') {
-                // Blank = keep the existing secret (send the sentinel); anything
-                // typed = the new value. Guard the (implausible) case where the
-                // user literally types the internal sentinel string.
-                if (el.value !== '' && el.value === SECRET_SENTINEL) { reservedHit = true; return; }
-                serverValues[key] = (el.value === '' ? SECRET_SENTINEL : el.value);
+                // Blank = keep the existing secret; anything typed = the new value.
+                // Guard the (implausible) case where the user literally types the
+                // internal sentinel string.
+                if (el.value === SECRET_SENTINEL) { reservedHit = true; return; }
+                if (el.value !== '') { serverValues[key] = el.value; secrets.push([el, el.value]); }
                 return;
             }
             const val = (type === 'bool') ? el.checked : el.value;
+            if (String(val) === el.dataset.initial) return;     // as it was
             if (scope === 'client') {
                 // Only persist a client pref the user actually CHANGED. Writing
                 // the displayed default unconditionally would pin it into
                 // localStorage and override any caller that passes a different
                 // defaultMode (weight_entry.js treats "unset" as "caller wins").
-                if (String(val) !== el.dataset.initial) {
-                    clientAttempted = true;
-                    if (!writeClient(key, val)) clientFailed = true;
-                }
+                clientAttempted = true;
+                if (writeClient(key, val)) el.dataset.initial = String(val);
+                else clientFailed = true;
             } else {
+                // Only what was changed goes out (Group 73): sent whole, a value another
+                // browser had changed since this window opened went back to the one shown.
                 serverValues[key] = val;
+                sentFrom.push([el, String(val)]);
             }
         });
         if (reservedHit) {
@@ -186,13 +200,16 @@
         if (btn) btn.disabled = true;
         if (statusEl) { statusEl.style.color = 'rgba(255,255,255,0.6)'; statusEl.textContent = 'Saving…'; }
         try {
-            const r = await fetch('/api/config', {
+            // Nothing of FCC's own changed: nothing to send.
+            const d = !Object.keys(serverValues).length ? { ok: true, saved: [] } : await (await fetch('/api/config', {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ values: serverValues }),
-            });
-            const d = await r.json();
+            })).json();
             if (d && d.ok) {
+                sentFrom.forEach(([el, val]) => { el.dataset.initial = val; });
+                // One typed on while the Save was out stays, still to be saved.
+                secrets.forEach(([el, sent]) => { if (el.value === sent) el.value = ''; el.placeholder = SECRET_IS_SET; });
                 const serverSaved = Array.isArray(d.saved) ? d.saved.length : 0;
                 if (clientFailed) {
                     // server part (if any) succeeded, but the browser refused to
@@ -201,9 +218,9 @@
                     if (statusEl) { statusEl.style.color = '#ffcc66'; statusEl.textContent = m; }
                     if (window.showToast) window.showToast(m, 'warning', 7000);
                 } else if (serverSaved === 0 && !clientAttempted) {
-                    // genuine no-op (e.g. only the secret sentinel, or nothing changed)
-                    if (statusEl) { statusEl.style.color = 'rgba(255,255,255,0.6)'; statusEl.textContent = 'No changes'; }
-                    if (window.showToast) window.showToast('No changes to save', 'info', 3000);
+                    // Nothing was changed, or only a choice of This Browser's, saved as it was picked.
+                    if (statusEl) { statusEl.style.color = 'rgba(255,255,255,0.6)'; statusEl.textContent = 'Nothing left to save'; }
+                    if (window.showToast) window.showToast('Nothing left to save', 'info', 3000);
                 } else {
                     if (statusEl) { statusEl.style.color = '#7CFC00'; statusEl.textContent = '✓ Saved'; }
                     if (window.showToast) window.showToast('Settings saved', 'success', 4000);
@@ -214,7 +231,10 @@
                 if (window.showToast) window.showToast(msg, 'error', 7000);
             }
         } catch (e) {
-            const msg = 'Settings save error: ' + (e && e.message ? e.message : e);
+            // No answer: the save may have landed (Group 73: it said "Failed to fetch"), so what FCC has
+            // isn't known: the next Save sends these, the values they had before included.
+            sentFrom.forEach(([el]) => { delete el.dataset.initial; });
+            const msg = _noAnswer(e);
             if (statusEl) { statusEl.style.color = '#ff6b6b'; statusEl.textContent = msg; }
             if (window.showToast) window.showToast(msg, 'error', 7000);
         } finally {
@@ -222,17 +242,33 @@
         }
     }
 
-    window.renderConfigSettings = async function () {
+    let _settingsAsk = 0;      // the newest read draws: an older opening's answer put a typed value back
+    let _typedKept = [];       // [[a box's id, what was typed], …]
+    // `keepTyped`: what was typed and not saved is typed in again (an import reads the settings
+    // again; one more while that read is out, or after it failed, finds no boxes to read).
+    window.renderConfigSettings = async function ({ keepTyped = false } = {}) {
         const host = document.getElementById(HOST_ID);
         if (!host) return;
+        const ask = ++_settingsAsk;
+        const shown = (el) => (el.dataset.type === 'bool' ? el.checked : el.value);
+        const boxes = Array.from(host.querySelectorAll('.cfgset-input'));
+        if (!keepTyped) _typedKept = [];
+        else if (boxes.length) _typedKept = boxes
+            .filter((el) => String(shown(el)) !== (el.dataset.type === 'secret' ? '' : el.dataset.initial))
+            .map((el) => [el.id, shown(el)]);
         host.innerHTML = `<div class="text-info small"><span class="spinner-border spinner-border-sm me-2"></span>Loading settings…</div>`;
-        try {
-            const r = await fetch('/api/config');
-            const d = await r.json();
-            render(d.schema, d.values || {});
-        } catch (e) {
-            host.innerHTML = `<div class="alert alert-danger py-2 mb-0">Failed to load settings: ${_esc(e && e.message ? e.message : e)}</div>`;
+        const { body: d, why } = await window.fccRead('/api/config', "the settings can't be shown");
+        if (ask !== _settingsAsk) return;
+        if (why || !d.schema) {
+            const words = why || "FCC's answer couldn't be read, so the settings can't be shown. Try again in a moment.";
+            host.innerHTML = `<div class="alert alert-danger py-2 mb-0">${_esc(words)}</div>`;
+            return;
         }
+        render(d.schema, d.values || {});
+        _typedKept.forEach(([id, value]) => {
+            const el = document.getElementById(id);
+            if (el) el[el.dataset.type === 'bool' ? 'checked' : 'value'] = value;
+        });
     };
 
     // ---- L18 Phase 3: printer_map (toolhead) editor ----
@@ -245,8 +281,8 @@
         // Existing LocationIDs are read-only (renaming = remove+add, which the
         // backend guards); new rows get an editable LocationID.
         const locInput = isNew
-            ? `<input class="form-control form-control-sm pm-loc bg-dark text-white border-secondary" type="text" value="${loc}" placeholder="LocationID (e.g. PRINTER-1)" autocomplete="off" style="max-width:170px;">`
-            : `<input class="form-control form-control-sm pm-loc bg-dark text-white border-secondary" type="text" value="${loc}" readonly title="LocationID is fixed for existing toolheads — add or remove instead" style="max-width:170px; opacity:.7;">`;
+            ? `<input class="form-control form-control-sm pm-loc bg-dark text-white border-secondary" type="text" value="${loc}" placeholder="ID (e.g. PRINTER-1)" autocomplete="off" style="max-width:170px;">`
+            : `<input class="form-control form-control-sm pm-loc bg-dark text-white border-secondary" type="text" value="${loc}" readonly title="An existing toolhead's ID can't be changed: take it off and add it again." style="max-width:170px; opacity:.7;">`;
         return `<div class="d-flex align-items-center gap-2 py-1 pm-row">
             ${locInput}
             <input class="form-control form-control-sm pm-name bg-dark text-white border-secondary" type="text" value="${name}" placeholder="Printer name" autocomplete="off" style="max-width:180px;">
@@ -257,7 +293,11 @@
 
     function pmWireRow(row) {
         const rm = row.querySelector('.pm-remove');
-        if (rm) rm.addEventListener('click', () => row.remove());
+        // The next row moves up under the pointer: a double click took two toolheads off.
+        if (rm) rm.addEventListener('click', (e) => {
+            if (e.detail && typeof window.fccShieldNextPress === 'function') window.fccShieldNextPress();
+            row.remove();
+        });
     }
 
     // A printer's toolheads share its LocationID prefix (RCOI-1…RCOI-8 → printer
@@ -326,13 +366,13 @@
         const host = document.getElementById(PM_HOST_ID);
         if (!host) return;
         let html = `<div class="small mb-2" style="color:rgba(255,255,255,0.55);">
-            Toolheads keyed by LocationID. Add new ones (e.g. an MMU / indxx upgrade) or edit a name / position.
+            Your printers' toolheads. Add one, or change its printer's name or its Position, its number in the slicer.
             For an MMU, give each slot its own Position, the slicer's tool number (slot 1 = Position 0 for T0,
             slot 2 = Position 1 for T1, and so on): FCC then charges a multi-color print slot by slot. Slots that
             share one Position can't be told apart, so FCC asks which spool printed.
             A printer's toolheads share its ID prefix (PRINTER-1 … PRINTER-8 belong to printer PRINTER); each toolhead gets its
             Location Manager row automatically, and renaming the printer on one row renames it on all of them.
-            Existing LocationIDs can't be renamed; removing one a dryer-box slot or spool still uses is blocked.
+            An existing ID can't be changed, and a toolhead a box slot feeds or a spool is on can't be taken off.
         </div>`;
         html += `<div id="pm-rows">` + (entries || []).map((e) => pmRowHtml(e, false)).join('') + `</div>`;
         html += `<div class="d-flex align-items-center gap-2 mt-2">
@@ -392,8 +432,8 @@
         const pcGrid = 'display:grid;grid-template-columns:minmax(6.875rem,10rem) minmax(0,1fr) minmax(0,1fr) auto;column-gap:8px;row-gap:6px;align-items:center;';
         return `<hr class="my-3" style="border-color:rgba(255,255,255,0.15);">`
             + `<div class="small mb-2" style="color:rgba(255,255,255,0.55);">
-                🔌 <b>Printer Connections</b> — the PrusaLink IP + API key FCC uses to read each printer's
-                state and parse finished / cancelled prints (relocated off FilaBridge). Leave the key blank to keep the saved one; clear the IP to remove a connection.
+                🔌 <b>Printer Connections</b>: the IP address and API key of each printer's PrusaLink, where FCC reads
+                its state and what its finished and cancelled prints used. Leave the key blank to keep the saved one; clear the IP to remove a connection.
                 <b>Save toolheads</b> above also saves any connection you've edited here.
             </div>`
             + `<div class="small mb-2 pc-missing" style="color:#ffc107; display:none;"></div>`
@@ -471,9 +511,8 @@
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body),
         });
-        let d = {};
-        try { d = await r.json(); } catch (_) { /* non-JSON error page */ }
-        return { ok: !!(r.ok && d.ok), msg: (d && d.error) ? d.error : `Save failed (HTTP ${r.status})`,
+        const d = (await r.json()) || {};       // an error page: the callers' catch
+        return { ok: !!(r.ok && d.ok), msg: d.error || `Save failed (HTTP ${r.status})`,
                  sent: { ip, key: keyRaw } };
     }
 
@@ -528,9 +567,9 @@
                 if (window.showToast) window.showToast(res.msg, 'error', 8000);
             }
         } catch (e) {
-            const msg = 'Save error: ' + (e && e.message ? e.message : e);
-            if (statusEl) { statusEl.style.color = '#ff6b6b'; statusEl.textContent = msg; }
-            if (window.showToast) window.showToast(msg, 'error', 7000);
+            if (statusEl) { statusEl.style.color = '#ff6b6b'; statusEl.textContent = 'No answer'; }
+            if (window.showToast) window.showToast(_noAnswer(e), 'error', 7000);
+            pmAnnounceChange();         // it may have landed: what shows the printers reads them again
         } finally {
             if (btn) btn.disabled = false;
         }
@@ -563,16 +602,23 @@
             };
         }
         if (incomplete) {
-            if (window.showToast) window.showToast('A toolhead row is missing its LocationID — fill it in or clear the row.', 'error', 7000);
+            if (window.showToast) window.showToast('A toolhead row has no ID: fill it in, or take the row off with 🗑.', 'error', 7000);
             return;
         }
         if (dupe) {
-            if (window.showToast) window.showToast(`Duplicate LocationID: ${dupe}`, 'error', 7000);
+            if (window.showToast) window.showToast(`Two rows have the ID ${dupe}: each toolhead needs its own.`, 'error', 7000);
             return;
         }
         // Hotfix 2026-09-29: an edited connection with a key but no IP can't be
         // saved — say so before writing anything, so what was typed stays put.
         const credRows = Array.from(host.querySelectorAll('.pc-row')).filter(pcIsDirty);
+        // An empty list changes nothing on the server, which keeps the one it has: the page
+        // said "Toolheads saved", and the toolhead was back (Group 73).
+        if (!Object.keys(map).length) {
+            if (window.showToast) window.showToast('There is no toolhead in the list, so nothing was saved: FCC keeps at least one toolhead.', 'warning', 7000);
+            if (!credRows.length) window.renderPrinterMap();
+            return;
+        }
         const keyNoIp = credRows.find((row) => !(row.querySelector('.pc-ip').value || '').trim()
             && row.querySelector('.pc-key').value !== '');
         if (keyNoIp) {
@@ -613,6 +659,8 @@
                 const made = (d.created_toolhead_rows || []).length;
                 const parts = ['Toolheads saved'];
                 if (made) parts.push(`${made} toolhead location${made === 1 ? '' : 's'} created`);
+                const gone = d.removed_toolhead_rows || [];
+                if (gone.length) parts.push(`${gone.join(', ')} taken off the location list too`);
                 if (credSaved) parts.push(`${credSaved} connection${credSaved === 1 ? '' : 's'} saved`);
                 if (window.showToast) window.showToast(parts.join(' · '), 'success', 4000);
                 window.renderPrinterMap({ focusMissing: true });  // reload canonical from server
@@ -624,9 +672,9 @@
                 if (credSaved) pmAnnounceChange();  // the connections above did save
             }
         } catch (e) {
-            const msg = 'Save error: ' + (e && e.message ? e.message : e);
-            if (statusEl) { statusEl.style.color = '#ff6b6b'; statusEl.textContent = msg; }
-            if (window.showToast) window.showToast(msg, 'error', 7000);
+            if (statusEl) { statusEl.style.color = '#ff6b6b'; statusEl.textContent = 'No answer'; }
+            if (window.showToast) window.showToast(_noAnswer(e), 'error', 7000);
+            pmAnnounceChange();         // it may have landed: what shows the printers reads them again
         } finally {
             if (btn) btn.disabled = false;
         }
@@ -634,23 +682,25 @@
 
     // opts.focusMissing (after a toolhead save): point the user at the first
     // printer still lacking a connection — typically the one just added.
+    let _mapAsk = 0;           // the newest read draws, as General's
     window.renderPrinterMap = async function (opts) {
         const host = document.getElementById(PM_HOST_ID);
         if (!host) return;
+        const ask = ++_mapAsk;
         host.innerHTML = `<div class="text-info small"><span class="spinner-border spinner-border-sm me-2"></span>Loading toolheads…</div>`;
-        try {
-            const { body: d, why } = await window.fccRead('/api/printer_map', "the toolheads can't be listed");
-            if (why) throw new Error(why);
-            pmRender(d.entries || [], d.printer_creds || {}, d.printer_rows);
-            if (opts && opts.focusMissing) {
-                const ip = Array.from(host.querySelectorAll('.pc-row .pc-ip')).find((el) => !el.value.trim());
-                if (ip) {
-                    ip.classList.add('border-warning');
-                    ip.focus();
-                }
+        const { body: d, why } = await window.fccRead('/api/printer_map', "the toolheads can't be listed");
+        if (ask !== _mapAsk) return;
+        if (why) {
+            host.innerHTML = `<div class="alert alert-danger py-2 mb-0">${_esc(why)}</div>`;
+            return;
+        }
+        pmRender(d.entries || [], d.printer_creds || {}, d.printer_rows);
+        if (opts && opts.focusMissing) {
+            const ip = Array.from(host.querySelectorAll('.pc-row .pc-ip')).find((el) => !el.value.trim());
+            if (ip) {
+                ip.classList.add('border-warning');
+                ip.focus();
             }
-        } catch (e) {
-            host.innerHTML = `<div class="alert alert-danger py-2 mb-0">Failed to load toolheads: ${_esc(e && e.message ? e.message : e)}</div>`;
         }
     };
 
@@ -663,14 +713,16 @@
                     <span class="text-light small">${_esc(x.label || x.key)}</span>
                     <span class="small"><span style="color:#ff8a8a;">${_esc(x.from)}</span> &rarr; <span style="color:#7CFC00;">${_esc(x.to)}</span></span>
                  </div>`).join('')
-            : `<div class="small" style="color:rgba(255,255,255,0.6);">No setting changes — incoming values match the current config.</div>`;
+            : `<div class="small" style="color:rgba(255,255,255,0.6);">Nothing would change: the file has the settings FCC has now.</div>`;
         const ignoredHtml = ignored.length
-            ? `<div class="small mt-2" style="color:rgba(255,255,255,0.5);">Ignored ${ignored.length} non-setting key(s) (printer_map / paths / etc. keep their own editors): ${_esc(ignored.join(', '))}</div>`
+            ? `<div class="small mt-2" style="color:rgba(255,255,255,0.5);" title="${_esc(ignored.join(', '))}">Left alone: ${ignored.length === 1 ? '1 thing' : `${ignored.length} things`} in the file that ${ignored.length === 1 ? "isn't" : "aren't"} in ⚙️ General.</div>`
             : '';
         const body = `
-            <div style="background:#1a1a1a; border:1px solid #333; border-radius:8px; max-width:35rem; width:92vw; max-height:80vh; display:flex; flex-direction:column;">
-                <div class="px-3 py-2 fw-bold text-info" style="background:#1f1f1f;">⬆ Import settings — review changes</div>
+            <div style="position:relative; background:#1a1a1a; border:1px solid #333; border-radius:8px; max-width:35rem; width:92vw; max-height:80vh; display:flex; flex-direction:column;">
+                ${typeof window.fccCornerHelpHtml === 'function' ? window.fccCornerHelpHtml('fcc-config-import-overlay', 'question') : ''}
+                <div class="px-3 py-2 fw-bold text-info" style="background:#1f1f1f; padding-right:2.5rem !important;">⬆ Import settings: what would change</div>
                 <div class="px-3 py-2" style="flex:1 1 auto; overflow-y:auto;">${rows}${ignoredHtml}</div>
+                ${window.fccQuestionFlash ? window.fccQuestionFlash.html : ''}
                 <div class="d-flex justify-content-end gap-2 px-3 py-2" style="background:#1a1a1a; border-top:1px solid #333;">
                     <button type="button" class="btn btn-sm btn-secondary" id="cfgio-cancel">Cancel</button>
                     <button type="button" class="btn btn-sm btn-info fw-bold" id="cfgio-apply" ${diff.length ? '' : 'disabled'}>Apply ${diff.length} change(s)</button>
@@ -703,10 +755,23 @@
             onEscape: cancel,
         });
         if (host) host.addEventListener('hidden.bs.modal', onHostGone);
+        if (typeof window.fccHoldScans === 'function') {
+            window.fccHoldScans({
+                title: 'Import settings', element: handle.element,
+                hint: 'Answer the question on screen first: Apply, or Cancel',
+                cancel: () => { if (answered) return false; cancel(); return true; },
+                flash: window.fccQuestionFlash ? window.fccQuestionFlash.on(handle.element) : undefined,
+            });
+        }
         const root = handle.panel;
-        root.querySelector('#cfgio-cancel').addEventListener('click', cancel);
+        const shield = () => { if (typeof window.fccShieldNextPress === 'function') window.fccShieldNextPress(); };
+        root.querySelector('#cfgio-cancel').addEventListener('click',
+            typeof window.fccClosingClick === 'function' ? window.fccClosingClick(cancel) : cancel);
         const applyBtn = root.querySelector('#cfgio-apply');
-        if (applyBtn) applyBtn.addEventListener('click', async () => {
+        // Its yes waits out a double click, as every question's (window.armedClick).
+        const armed = (fn) => (typeof window.armedClick === 'function'
+            ? window.armedClick(fn, typeof window.questionArmMs === 'function' ? window.questionArmMs() : 700) : fn);
+        if (applyBtn) applyBtn.addEventListener('click', armed(async () => {
             if (answered) return;
             answered = true;
             if (host) host.removeEventListener('hidden.bs.modal', onHostGone);
@@ -718,18 +783,21 @@
                     body: JSON.stringify({ config: parsed }),
                 });
                 const res = await r.json();
+                shield();
                 handle.cleanup();
                 if (r.ok && res.ok) {
                     if (window.showToast) window.showToast(`Imported ${(res.saved || []).length} setting(s)`, 'success', 4000);
-                    if (window.renderConfigSettings) window.renderConfigSettings();  // refresh the cards
+                    // Refresh the cards; what was typed there and not saved yet stays (Group 73).
+                    if (window.renderConfigSettings) window.renderConfigSettings({ keepTyped: true });
                 } else if (window.showToast) {
                     window.showToast(res.error || 'Import failed', 'error', 8000);
                 }
             } catch (e) {
+                shield();
                 handle.cleanup();
-                if (window.showToast) window.showToast('Import failed: ' + (e && e.message ? e.message : e), 'error', 7000);
+                if (window.showToast) window.showToast(_noAnswer(e), 'error', 7000);
             }
-        });
+        }));
     }
 
     window.wireImportExport = function () {
@@ -746,7 +814,7 @@
             try {
                 parsed = JSON.parse(await file.text());
             } catch (e) {
-                if (window.showToast) window.showToast('Not valid JSON: ' + (e && e.message ? e.message : e), 'error', 7000);
+                if (window.showToast) window.showToast("FCC can't read that file as saved settings.", 'error', 7000);
                 return;
             }
             try {
@@ -761,7 +829,7 @@
                 }
                 showImportConfirm(parsed, d);
             } catch (e) {
-                if (window.showToast) window.showToast('Import preview failed: ' + (e && e.message ? e.message : e), 'error', 7000);
+                if (window.showToast) window.showToast("FCC didn't answer, so it couldn't compare the file. Nothing was changed: try again in a moment.", 'error', 7000);
             }
         });
     };

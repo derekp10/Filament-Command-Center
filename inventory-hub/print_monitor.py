@@ -476,7 +476,7 @@ def _downloads_on():
 
 def _asks_about():
     """The prints FCC charges, or asks about in 🛑 Review: "all", "cancelled" (a finished one is
-    left alone: "FCC owns completed-print deduct" is off, as on a new install), or None while it
+    left alone: "Take finished prints off their spools" is off, as on a new install), or None while it
     reads no print file. A mid-print change's words promise no more (Group 72)."""
     if not _downloads_on():
         return None

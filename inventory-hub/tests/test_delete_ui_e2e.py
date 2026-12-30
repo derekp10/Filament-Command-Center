@@ -89,7 +89,7 @@ def test_spool_delete_step1_renders_warning(page: Page, reset_dom_state_js: str)
     expect(overlay).to_be_visible()
     # Step 1 wording.
     expect(overlay).to_contain_text("Delete this spool")
-    expect(overlay).to_contain_text("cannot be undone")
+    expect(overlay).to_contain_text("There is no Undo.")
     # No type-to-confirm input on Step 1.
     assert overlay.locator("input").count() == 0
     # Cancel returns to the modal cleanly.

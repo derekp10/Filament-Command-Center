@@ -866,7 +866,7 @@ window.findMultiSpoolFilaments = () => {
                 _multiSpoolSays("Couldn't read the spools from Spoolman, so FCC couldn't look for filaments with several spools. Try again in a moment.");
                 return;
             }
-            if (data.length === 0) { showToast("No filament has two or more spools in stock.", "info", 4000); return; }
+            if (data.length === 0) { showToast("No filament has two or more spools that aren't archived.", "info", 4000); return; }
 
             // Store data for the modal action
             multiSpoolData = data;
@@ -877,8 +877,8 @@ window.findMultiSpoolFilaments = () => {
             const titleEl = document.getElementById('multi-spool-count');
             const msgEl = document.getElementById('multi-spool-msg');
 
-            if (titleEl) titleEl.innerText = `Found ${data.length} Filaments`;
-            if (msgEl) msgEl.innerHTML = `These filaments have multiple active spools.<br><strong>Total Spools: ${totalSpools}</strong><br><br>Add them all to the Print Queue?`;
+            if (titleEl) titleEl.innerText = `Found ${data.length} ${data.length === 1 ? 'filament' : 'filaments'}`;
+            if (msgEl) msgEl.innerHTML = `${data.length === 1 ? 'It has' : 'Each has'} two or more spools (archived ones left out): <strong>${totalSpools} spools</strong> in all.<br><br>Add a label for each to the print queue?`;
 
             // Show Modal
             const el = document.getElementById('multiSpoolModal');
@@ -893,8 +893,15 @@ window.findMultiSpoolFilaments = () => {
         });
 };
 
-window.executeMultiSpoolAdd = () => {
+// Both of its closing buttons lie over the print queue: the second press of a slow double
+// click would land on what is there (Group 73).
+const _multiSpoolShield = (e) => {
+    if (e && e.detail && typeof window.fccShieldNextPress === 'function') window.fccShieldNextPress();
+};
+
+window.executeMultiSpoolAdd = (e) => {
     if (!multiSpoolData || multiSpoolData.length === 0) return;
+    _multiSpoolShield(e);
 
     // Every spool's label in one go (Group 70.4 f): one flag request for them all.
     const items = [];
@@ -913,7 +920,8 @@ window.executeMultiSpoolAdd = () => {
     window.openQueueModal();
 };
 
-window.closeMultiSpoolModal = () => {
+window.closeMultiSpoolModal = (e) => {
+    _multiSpoolShield(e);
     if (multiSpoolModal) multiSpoolModal.hide();
 };
 

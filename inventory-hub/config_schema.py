@@ -20,7 +20,7 @@ docs/agent_docs/tasks/L18-config-system-design.md for the phased plan.
 import math
 import re
 from dataclasses import dataclass
-from typing import Any, List, Optional
+from typing import Any, Dict, List, Optional
 
 
 @dataclass(frozen=True)
@@ -40,6 +40,7 @@ class Field:
     scope: str = "server"           # 'server' | 'client'
     help: str = ""
     choices: Optional[List[str]] = None   # required for type='select'
+    choice_labels: Optional[Dict[str, str]] = None   # a choice's words, where its stored value isn't plain (Group 73)
     min: Optional[float] = None
     max: Optional[float] = None
     optional: bool = False                 # type='ip': blank allowed (falls back elsewhere)
@@ -55,40 +56,39 @@ _IP_HOST_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
 SECTIONS = [
     Section("connection", "🔌 Connection",
-            "Spoolman endpoint. Changes apply immediately — a wrong "
-            "value drops the connection until you fix it back here."),
+            "Where Spoolman runs. A change counts once you press Save settings: with a wrong "
+            "one, FCC can't reach Spoolman until you put it right here."),
     Section("behavior", "⚙️ Behavior"),
-    Section("client", "🖥️ This Browser", "Stored per-device in this browser, not synced."),
+    Section("client", "🖥️ This Browser", "Kept in this browser only: another computer or phone has its own."),
 ]
 
 CONFIG_SCHEMA = [
     # Connection — defaults MUST mirror config_loader.load_config()'s defaults.
     Field("server_ip", "Spoolman host / IP", "ip", "127.0.0.1",
           section="connection", scope="server",
-          help="Host running Spoolman."),
+          help="The name or IP address of the computer Spoolman runs on."),
     Field("spoolman_port", "Spoolman port", "port", 7912,
           section="connection", scope="server", min=1, max=65535),
-    Field("SCRAPER_API_KEY", "Scraper API key", "secret", "",
+    Field("SCRAPER_API_KEY", "Amazon lookup key (ScraperAPI)", "secret", "",
           section="connection", scope="server",
-          help="Stored server-side; never sent to the browser. Leave blank to keep the current value."),
+          help="FCC needs a ScraperAPI key to read a filament from an Amazon page. This page never "
+               "shows the saved key: leave the box blank to keep it."),
     Field("sync_delay", "Sync delay (seconds)", "float", 0.5,
           section="behavior", scope="server", min=0, max=10,
-          help="Pause between Spoolman sync operations."),
-    Field("fcc_owns_completion_deduct", "FCC owns completed-print deduct", "bool", False,
+          help="Not used any more: nothing in FCC waits for it."),
+    Field("fcc_owns_completion_deduct", "Take finished prints off their spools", "bool", False,
           section="behavior", scope="server",
-          help="When ON, FCC takes each finished print's filament off the spools it "
+          help="When it is on, FCC takes each finished print's filament off the spools it "
                "used, from the print file's own totals. A new install starts with it "
                "off."),
     Field("path_filament_g", "Runout path filament (g)", "float", 0,
           section="behavior", scope="server", min=0, max=50,
-          help="Grams of filament between the runout SENSOR and the nozzle that you pull "
-               "out (never printed) when swapping a run-out spool. On a mid-print runout, "
-               "FCC adds this to the RUN-OUT spool's automatic deduct so its weight lands "
-               "at the now-empty spool; the replacement spool is never affected, and a "
-               "deliberate (non-runout) swap doesn't add it. 0 = off — the run-out spool "
-               "just reads a couple grams heavy until you zero it (usually fine, it's "
-               "empty). Typical: ~2 g short-path (Core One), ~4 g longer-path (XL). One "
-               "value covers all printers for now; a per-printer version is planned."),
+          help="The filament between a printer's runout sensor and its nozzle, which you pull "
+               "out and never print when you change a spool that ran out in the middle of a "
+               "print. FCC takes this much more off the spool that ran out, so it ends at "
+               "about 0 g; a spool you change for another reason isn't charged it. About 2 g "
+               "with the sensor close to the nozzle, about 4 g with it farther away. One "
+               "value for all your printers; 0 is off."),
     Field("shortfall_review_min_g", "Uncharged-grams review (g)", "float", 1.0,
           section="behavior", scope="server", min=0, max=100,
           help="When a print's grams can't all be charged automatically (a spool ran out "
@@ -100,8 +100,8 @@ CONFIG_SCHEMA = [
     Field("low_stock_g", "Low-stock threshold (g)", "float", 250.0,
           section="behavior", scope="server", min=0, max=10000,
           help="A filament counts as low when its in-stock spools (not archived, not "
-               "empty) add up to less than this many grams: per filament, across all its "
-               "spools. The ⚠️ Low stock list (the title bar's ⚠️ count opens it) uses it, "
+               "empty, not at ❓ Unknown) add up to less than this many grams: per filament, "
+               "across all its spools. The ⚠️ Low stock list (the title bar's ⚠️ count opens it) uses it, "
                "and so does the one Activity Log warning when a print or a weigh-out takes "
                "a filament under it. 0 = nothing is ever low (a filament with no stock left "
                "still shows as out)."),
@@ -112,14 +112,17 @@ CONFIG_SCHEMA = [
           choices=["Standard", "P-touch style"],
           help="How FCC lays out spool and swatch labels when it prints them itself. Standard: "
                "the biggest code the tape takes, the spool's number big, and its brand, type "
-               "and colour told apart by size and weight. P-touch style: with boxes and "
+               "and color told apart by size and weight. P-touch style: with boxes and "
                "captions, like the labels made in Brother's P-touch Editor. Location and slot "
                "labels have one layout. Labels already printed scan the same either way, and "
                "📄 Export CSV in 🛒 Queue still writes the files P-touch Editor prints from."),
     Field("fcc.weighEntry.defaultMode", "Default weigh-in mode", "select", "additive",
           section="client", scope="client",
           choices=["gross", "net", "additive", "set_used"],
-          help="Which input mode the weight-entry overlay opens in."),
+          choice_labels={"gross": "Gross", "net": "Net", "additive": "Additive", "set_used": "Set Used"},
+          help="Which way of entering a weight the ⚖️ on a spool's card opens in. The wizard's "
+               "⚖️ Weigh from scale… opens in Gross until you change this. The Bulk Weigh-Out "
+               "list doesn't follow it: it starts on Net."),
     # Group 46.3; the choices renamed by Group 50.1 (Derek, 2026-10-29: they
     # were "XL-3" / "3" / "Tool 3", his own head's id, which means nothing on
     # another install; no setup's own names in Settings). inv_printer_status.js
@@ -128,7 +131,7 @@ CONFIG_SCHEMA = [
     Field("fcc.printerStatus.toolheadLabel", "Printer Status toolhead labels", "select", "By ID",
           section="client", scope="client",
           choices=["By ID", "By number", "By Tool + number"],
-          help="How each toolhead is labelled in Printer Status, open or folded. By ID: its ID, "
+          help="How each toolhead is labeled in Printer Status, open or folded. By ID: its ID, "
                "as named in the Location Manager. By number: its number on its printer (1, 2, "
                "3…). By Tool + number: Tool and its number (Tool 1, Tool 2…), counting from 1 "
                "like a printer's own screen. It changes as soon as you pick it, with no Save "
@@ -150,9 +153,9 @@ CONFIG_SCHEMA = [
           "Beside each toolhead",
           section="client", scope="client",
           choices=["Beside each toolhead", "Under each toolhead", "Off"],
-          help="Each loaded toolhead's grams left, in the colour of its ring: cyan, amber under "
+          help="Each loaded toolhead's grams left, in the color of its ring: cyan, amber under "
                "100 g, red when empty. Under each toolhead keeps the strip as wide as with no "
-               "weights, a line taller. Off: the ring's colour alone, and the grams are in each "
+               "weights, a line taller. Off: the ring's color alone, and the grams are in each "
                "toolhead's tooltip. It changes as soon as you pick it, with no Save needed."),
     # Readability (Derek, 2026-10-21). text_size.js keys on these exact
     # strings, and so does the script in dashboard.html's <head> that applies
@@ -170,7 +173,7 @@ CONFIG_SCHEMA = [
     Field("fcc.titleBar.buttons", "Title bar buttons", "select", "Automatic",
           section="client", scope="client",
           choices=["Automatic", "Always words", "Always icons"],
-          help="How Backlog, Queue and Low stock are labelled in the title bar. Automatic: with "
+          help="How Backlog, Queue and Low stock are labeled in the title bar. Automatic: with "
                "their words while the bar has room (🏷️ Backlog (53)), and the icon and number "
                "alone when it hasn't (🏷️ 53): in a narrow window, at a bigger Text size, or when "
                "a count gets a digit longer. Always words and Always icons keep one look. Low and "
@@ -213,15 +216,14 @@ CONFIG_SCHEMA = [
                "Label. It changes as soon as you pick it, with no Save needed."),
     Field("fcc.bulkMove.enabled", "Enable Bulk Moves", "bool", False,
           section="behavior", scope="server",
-          help="Show the 🔀 Bulk Move affordances and accept bulk-move scans. "
-               "Bulk Moves (L298) is built and covered by the automated suite but "
-               "has not had a hands-on pass yet, so it ships OFF and stays dark "
-               "until you turn it on. Turning it off mid-session also refuses the "
-               "API, so an armed session can't be driven from a stale tab. Server "
-               "scope deliberately: this lives in each install's own config.json, "
-               "so dev can run it ON while prod stays dark, and it is NOT a "
-               "browser preference that a cleared localStorage could silently "
-               "flip on."),
+          # Bulk Moves (L298) is built and covered by the automated suite, but has not had a
+          # hands-on pass yet, so it ships OFF. Turning it off while a move is on refuses the
+          # API too, so a stale tab can't drive one. Server scope deliberately: it lives in
+          # each install's own config.json (dev can run it on while prod stays off), and a
+          # cleared localStorage can't flip it on.
+          help="Shows the 🔀 Bulk Move buttons, which move everything in one place to another, "
+               "and lets a bulk move's labels work. A new install starts with it off. Reload "
+               "the page after you change it."),
 ]
 
 # Derived lookups
@@ -337,7 +339,7 @@ def schema_for_ui():
             {
                 "key": f.key, "label": f.label, "type": f.type, "default": f.default,
                 "section": f.section, "scope": f.scope, "help": f.help,
-                "choices": f.choices, "min": f.min, "max": f.max,
+                "choices": f.choices, "choice_labels": f.choice_labels, "min": f.min, "max": f.max,
                 "optional": f.optional,
             }
             for f in CONFIG_SCHEMA

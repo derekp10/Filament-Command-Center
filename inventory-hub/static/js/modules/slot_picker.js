@@ -1076,6 +1076,15 @@
         s.disposers.push(() => document.removeEventListener('inventory:sync-pulse', onPulse));
     };
 
+    // The other windows on the page. One that only shows things carries `fccGiveWay`, which
+    // closes it (🧺 Loose spools, ⚠️ Low stock, the Matched Prusament window): it gives way to
+    // the picker, as it does to any window a scan opens. Refused instead, a box's label
+    // scanned with one open did nothing, and the toast that said why lay under it (Group 73).
+    const _otherWindows = () => {
+        const mine = _session && _session.handle ? _session.handle.element : null;
+        return Array.from(document.querySelectorAll('[data-overlay-mount="1"]')).filter((el) => el !== mine);
+    };
+
     // D2: why the picker must not open now, or ''. It never stacks over another
     // dialog (one Escape cancelled the dialog underneath, a second the picker),
     // never runs over an audit or a gating dialog, and never starts while FCC is
@@ -1085,9 +1094,7 @@
         if (st.auditActive) return 'The slot picker waits until the audit is finished or cancelled';
         if (st.activeModal) return 'Answer the dialog on screen first, then try again';
         if (st.processing) return 'FCC is still handling the last scan: try again in a moment';
-        const mine = _session && _session.handle ? _session.handle.element : null;
-        const other = Array.from(document.querySelectorAll('[data-overlay-mount="1"]')).find((el) => el !== mine);
-        if (other) return 'Finish or close the dialog on screen first: the slot picker won\'t open over it';
+        if (_otherWindows().some((el) => typeof el.fccGiveWay !== 'function')) return 'Finish or close the dialog on screen first: the slot picker won\'t open over it';
         return '';
     };
 
@@ -1109,6 +1116,7 @@
             if (window.logClientEvent) window.logClientEvent(`⚠️ Slot picker for ${_esc(loc)} not opened: ${_esc(blocked)}`, 'WARNING');
             return Promise.resolve(null);
         }
+        _otherWindows().forEach((el) => { if (typeof el.fccGiveWay === 'function') el.fccGiveWay(); });
         if (_session) _finish(_session, null);   // one picker at a time
         return new Promise((resolve) => {
             const s = { id: ++_seq, opts: o, location: loc, resolve, settled: false, model: null,

@@ -14,7 +14,7 @@ What each backend module owns, and what a new one needs. The ones with a topic o
 - **A module** lies flat in `inventory-hub/`, and starts nothing at import.
 - **A route** goes into `tests/test_route_table_pin.py`.
 - **A file FCC keeps** goes in `data/`, its folder read from `FCC_DATA_DIR` once at import (as `weigh_stamps.py`'s `_STORE_PATH`), or a host test run writes dev's live file; `tests/test_host_data_dir_45_9.py` lists the stores by name, so add it there. It is written through `atomic_store.replace_with_retry`, and one that can't be read is never read as empty and written over.
-- **A setting every browser shares** goes in `config_schema.py` and is saved through `config_loader`. One worked out from the value it replaces (an entry of a list or a dict) hands `_write_merged_config` a function, so two changes made at once both stay (`type_badges.set_color`).
+- **A setting every browser shares** goes in `config_schema.py` and is saved through `config_loader`. Settings' Save sends only the ones changed in that window (Group 73: sent whole, a value another browser had changed meanwhile went back). One worked out from the value it replaces (an entry of a list or a dict) hands `_write_merged_config` a function, so two changes made at once both stay (`type_badges.set_color`).
 - **A library** goes in `inventory-hub/requirements.txt`: prod installs from it each time it starts. One the tests need too is in `requirements-dev.txt` at the same version.
 
 ## How app.py is put together

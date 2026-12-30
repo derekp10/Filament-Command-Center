@@ -78,6 +78,15 @@ window.__later = (ms) => {
         return true;
     });
 };
+// Presses whose end the page never hears, named in __unheard: before FCC's own listeners, which
+// are on the window too (window.fccHearFirst).
+window.__unheard = [];
+['pointerup', 'mouseup', 'click'].forEach((type) => window.addEventListener(type, (e) => {
+    const at = window.__unheard.indexOf(type);
+    if (at < 0) return;
+    window.__unheard.splice(at, 1);
+    e.stopImmediatePropagation();
+}, true));
 window.__popIns = () => Array.from(document.querySelectorAll('.toast-msg')).flatMap((t) => t.getAnimations())
     .filter((it) => it instanceof CSSAnimation);
 """
@@ -441,7 +450,8 @@ def test_a_quick_run_of_presses_a_toast_comes_up_over_never_clears_it_unread(boa
 
 
 def test_the_double_click_that_closed_a_question_over_a_toast_never_clears_it_unread(board):
-    """The toast lay under it, out of sight. RED on 81aeaf0a: the second press cleared it."""
+    """The toast lay under it, out of sight. RED on 81aeaf0a: the second press cleared it. Since
+    Group 73 the window that closed under the press keeps the second one from everything."""
     toast(board, "Couldn't move #57")
     board.evaluate("""() => { const q = window.mountOverlay({ id: 'q', content: '<button id="yes" style="width:70vw;height:70vh">Yes</button>' });
         document.getElementById('yes').onclick = () => q.cleanup(); }""")
@@ -450,7 +460,7 @@ def test_the_double_click_that_closed_a_question_over_a_toast_never_clears_it_un
     heard(board)
     later(board, 300)
     press(board, MIDDLE, count=2)
-    assert (up(board), heard(board)) == (["Couldn't move #57"], TOLD)
+    assert (up(board), heard(board)) == (["Couldn't move #57"], [])
     later(board, 700)
     press(board, MIDDLE)
     assert (up(board), heard(board)) == ([], TOLD)
@@ -549,9 +559,9 @@ def test_a_press_whose_end_the_page_never_hears_lets_the_next_one_clear_a_toast(
     window: the page hears of it only as the mouse moves on with no button down. RED on
     cd09bf02: the toasts went on letting presses through, and the next click, on the toast its
     pick had raised, pressed Slot 3."""
-    board.evaluate("""() => ['pointerup', 'mouseup', 'click'].forEach((type) =>
-        window.addEventListener(type, (e) => e.stopImmediatePropagation(), { capture: true, once: true }))""")
+    board.evaluate("() => { window.__unheard = ['pointerup', 'mouseup', 'click']; }")
     press(board, (60, 60))
+    assert board.evaluate("window.__unheard") == [], "the press ended some other way, so this tests nothing"
     toast(board, "Saved")
     heard(board)
     press(board, middle_of(board, "Saved"))
