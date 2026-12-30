@@ -40,6 +40,7 @@ A new icon often starts behind the **^** by the clock: drag it out from there to
 | with a blue ▶ | It is printing. |
 | grey | The label printer is off or unplugged. Labels wait in FCC. |
 | with an orange **!** | It needs a look: hover over it, or click it, to see why. |
+| with a green arrow | FCC has a newer helper: right-click it, **Update it**. A ▶ or a **!** comes first. |
 
 Click it for its window, which says how it stands and what it has been doing. Right-click it for
 its menu: open FCC, start when you log in, update it, remove it from this PC, quit.

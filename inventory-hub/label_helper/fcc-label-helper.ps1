@@ -1336,6 +1336,7 @@ function Set-FccHeard([bool]$answered) {
     $script:fccAway = $true
     $script:stoodBefore = $script:stood
     Set-Stand 'look' "FCC isn't answering" ("The helper keeps trying at {0}. Labels wait there until it answers." -f $fcc) ("FCC isn't answering at {0}. Trying again." -f $fcc)
+    [FccTray]::Update($false)      # an update needs its answer; the next one says whether there is one
   }
 }
 
@@ -1526,6 +1527,7 @@ while ($true) {
     if ($script:fccError -eq 'bad_token') {
       $off = $(if ($files) { 'remove the helper: right-click its icon.' } else { "take off Start when I log in, quit it, and delete its folder ($here)." })
       Set-Stand 'look' "FCC doesn't know this helper" ("{0} If this PC doesn't print FCC's labels any more, {1}" -f $said, $off) "FCC doesn't know this helper any more, so it prints nothing."
+      if ($Tray) { [FccTray]::Update($false) }      # updated, it would be turned away again
       $said += " If this PC doesn't print FCC's labels any more, turn this helper off: Windows Settings, Apps, Startup, FCC label helper."
     } elseif ($said -notlike "FCC didn't answer*") {
       Set-Stand 'look' 'Something is wrong' $said $said
