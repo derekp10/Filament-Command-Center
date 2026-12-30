@@ -161,6 +161,7 @@ public static class FccTray {
   static readonly Dictionary<string, Icon> icons = new Dictionary<string, Icon>();
   static readonly List<object> held = new List<object>();     // kept from the collector while it runs
   static int drawn = -1;
+  static string marked = "";                                  // the mark in its icon's corner now
   static DateTime drawnOn;                                    // the day: its window's list has days
   static float scale = 1f;
 
@@ -271,14 +272,16 @@ public static class FccTray {
       if (!all && changes == drawn && drawnOn == DateTime.Today) return;
       drawn = changes; drawnOn = DateTime.Today; m = mood; h = head; d = detail; p = printer; u = update; ls = lines.ToArray();
     }
-    if (asked.WaitOne(0)) { h = "Stopping"; d = busy ? "It stops once the labels it is printing are done." : ""; }
-    icon.Icon = IconFor(m);
-    icon.Text = Clip("FCC label helper: " + h, 63);      // Windows' limit
+    bool newer = u && installed, stopping = asked.WaitOne(0), tell = newer && !stopping;      // it stops for that update, most likely
+    if (stopping) { h = "Stopping"; d = busy ? "It stops once the labels it is printing are done." : ""; }
+    marked = MarkOf(m, tell);
+    icon.Icon = IconFor(m, tell);
+    icon.Text = Clip("FCC label helper" + (tell ? " (update ready)" : "") + ": " + h, 63);      // Windows' limit
     mName.Text = Clip(Amp(NameOf(p)), 60);
     mState.Text = Clip(Amp(m == "ready" && h == "Ready" ? "Ready. No labels to print." : m == "print" && d.Length > 0 ? h + ": " + d.Split(':')[0].ToLowerInvariant() : h), 60);
     mState.Tag = m == "look" ? "warn" : m == "off" ? "off" : "state";
-    mUpdate.Visible = u && installed;
-    if (window != null && !window.IsDisposed) window.Fill(m, h, d, u && installed, ls);
+    mUpdate.Visible = newer;
+    if (window != null && !window.IsDisposed) window.Fill(m, h, d, newer, ls);
   }
 
   public static string NameOf(string p) {
@@ -289,18 +292,24 @@ public static class FccTray {
   static string Amp(string s) { return s.Replace("&", "&&"); }
   public static string Clip(string s, int most) { return s.Length <= most ? s : s.Substring(0, most - 1).TrimEnd() + "\u2026"; }
 
-  static Icon IconFor(string m) {
+  // The one mark in its icon's corner: what it does now or needs from a person first, then that FCC
+  // has a newer helper, which only its menu and its window said until 2026-12-29.
+  static string MarkOf(string m, bool newer) { return m == "print" || m == "look" ? m : newer ? "newer" : ""; }
+
+  static Icon IconFor(string m, bool newer) {
     Icon i;
-    if (icons.TryGetValue(m, out i)) return i;
+    var k = m + " " + MarkOf(m, newer);
+    if (icons.TryGetValue(k, out i)) return i;
     int px = Math.Max(16, SystemInformation.SmallIconSize.Width);
-    using (var b = Tag(px, m)) i = Icon.FromHandle(b.GetHicon());
-    icons[m] = i;
+    using (var b = Tag(px, m, newer)) i = Icon.FromHandle(b.GetHicon());
+    icons[k] = i;
     return i;
   }
 
   // FCC's own tag (inv_cmd.js's TAG_ICON: slanted, no string), filling the picture, with a mark in
-  // its corner while it prints or needs a person; grey while the label printer is off.
-  public static Bitmap Tag(int px, string m) {
+  // its corner while it prints, needs a person or can be updated; grey while the label printer is off.
+  public static Bitmap Tag(int px, string m) { return Tag(px, m, false); }
+  public static Bitmap Tag(int px, string m, bool newer) {
     var b = new Bitmap(px, px, PixelFormat.Format32bppArgb);
     using (var g = Graphics.FromImage(b)) {
       g.SmoothingMode = SmoothingMode.AntiAlias; g.PixelOffsetMode = PixelOffsetMode.HighQuality;
@@ -318,6 +327,14 @@ public static class FccTray {
         using (var hole = new SolidBrush(Color.FromArgb(0x2B, 0x1A, 0x08))) g.FillEllipse(hole, 3.95f, -1.6f, 3.2f, 3.2f);
       }
       g.ResetTransform();
+      if (MarkOf(m, newer) == "newer") {
+        // An arrow up with a dark edge. In a circle, as the other two are, it can't be told at 16 pixels.
+        float w = px * 0.62f, h = px * 0.66f, x = px - w, y = px - h, neck = y + h * 0.52f;
+        var arrow = new[] { new PointF(x + w * 0.5f, y), new PointF(x + w, neck), new PointF(x + w * 0.7f, neck), new PointF(x + w * 0.7f, px),
+          new PointF(x + w * 0.3f, px), new PointF(x + w * 0.3f, neck), new PointF(x, neck) };
+        using (var e = new Pen(Color.FromArgb(20, 20, 20), px * 0.1f)) { e.LineJoin = LineJoin.Round; g.DrawPolygon(e, arrow); }
+        using (var f = new SolidBrush(Color.FromArgb(0x4C, 0xD9, 0x73))) g.FillPolygon(f, arrow);
+      }
       if (m == "print" || m == "look") {
         float d = px * 0.56f, x = px - d, y = px - d, r = px * 0.04f;
         using (var ring = new SolidBrush(Color.FromArgb(20, 20, 20))) g.FillEllipse(ring, x - r, y - r, d + 2 * r, d + 2 * r);
@@ -562,7 +579,7 @@ public static class FccTray {
     return (string)pump.Invoke(new Func<string>(delegate() {
       Draw(true);
       var b = new StringBuilder();
-      b.Append("mood=" + mood + "\ntip=" + icon.Text + "\n");
+      b.Append("mood=" + mood + "\nmark=" + marked + "\ntip=" + icon.Text + "\n");
       foreach (ToolStripItem i in menu.Items) if (i is ToolStripMenuItem && i.Available) b.Append("menu=" + i.Text.Replace("&&", "&") + "\n");
       b.Append("window=" + (window != null && !window.IsDisposed && window.Visible ? "open" : "closed") + "\n");
       if (window != null && !window.IsDisposed) b.Append(window.Describe());

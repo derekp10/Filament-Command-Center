@@ -40,6 +40,7 @@ A new icon often starts behind the **^** by the clock: drag it out from there to
 | with a blue ▶ | It is printing. |
 | grey | The label printer is off or unplugged. Labels wait in FCC. |
 | with an orange **!** | It needs a look: hover over it, or click it, to see why. |
+| with a green arrow | FCC has a newer helper: right-click it, **Update it**. A ▶ or a **!** comes first. |
 
 Click it for its window, which says how it stands and what it has been doing. Right-click it for
 its menu: open FCC, start when you log in, update it, remove it from this PC, quit.
@@ -52,8 +53,8 @@ when it is running already, so you never have to hunt for the icon.
 
 ## Later on
 
-- **FCC has a newer helper:** the icon's menu and window offer **Update it**. Nothing updates by
-  itself. An older helper goes on printing.
+- **FCC has a newer helper:** the icon gets a green arrow, and its menu and window offer **Update
+  it**. Nothing updates by itself. An older helper goes on printing.
 - **The label printer moves to another PC:** in FCC's Settings, press **Set up its PC…** beside it,
   and follow the same steps on the new PC. The helper on the old one stops printing for it and says
   so; right-click its icon there and choose **Remove it from this PC…**.
