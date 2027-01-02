@@ -8422,7 +8422,7 @@ def api_cancel_deduct_confirm():
                     done_g = round(float(after) - float(before), 2)
                     remaining = None if capacity is None else max(0.0, capacity - used)
                     state.add_log_entry(
-                        f"✔️ {where}: cancel-deduct {done_g:.2f}g on {who} was already applied "
+                        f"✔️ {where}: {done_g:.2f}g from {who} was already charged "
                         f"by the earlier attempt (it is at {used:.1f}g used) — not charged again.",
                         "SUCCESS", color)
                     # Group 51 review (engine-4): stock or not BEFORE the attempt. The
@@ -8500,14 +8500,14 @@ def api_cancel_deduct_confirm():
                     # then also catches a weigh-out made before it ("changed" below).
                     attempts[sid] = (used, new_used, bool(spool.get('archived')), sent_at)
                     state.add_log_entry(
-                        f"❌ {where}: cancel-deduct failed for {who}: {_esc(err)}", "ERROR", color)
+                        f"❌ {where}: couldn't charge {who}: {_esc(err)}", "ERROR", color)
                     continue
             # Group 64 review (S1): noted, so a print ended before it isn't held as weighed.
             weigh_stamps.note_charge(sid, grams, at=sent_at)
             remaining = None if capacity is None else max(0.0, capacity - new_used)
             tail = "[no known capacity]" if remaining is None else f"[➔ {remaining:.1f}g remaining]"
             state.add_log_entry(
-                f"✔️ {where}: cancel-deduct {grams:.2f}g from {who} (confirmed) {tail}",
+                f"✔️ {where}: charged {grams:.2f}g from {who} (confirmed in 🛑 Review) {tail}",
                 "SUCCESS", color)
             applied.append({"sid": sid, "grams": round(grams, 2),
                             "remaining": None if remaining is None else round(remaining, 1),
@@ -8683,7 +8683,7 @@ def api_cancel_deduct_confirm():
             midway = any(m["weighed"].get("during") for m in held_rows.values())
             when = "since the print began" if midway else "after the print ended"
             state.add_log_entry(
-                f"🛑 {len(leftover)} spool(s) still need a cancel-deduct review on "
+                f"🛑 {len(leftover)} spool(s) still need a review on "
                 f"{printer} ({f'weighed or changed {when}' if held_only else 'a deduct failed'})"
                 f" — Review to {'check them' if held_only else 'retry'}.",
                 "WARNING", "ffaa00",
@@ -9095,9 +9095,9 @@ def api_cancel_deduct_dismiss():
             "INFO")
     else:
         state.add_log_entry(
-            f"🚫 Dismissed cancel-deduct review for {printer} (job {job_id}) — "
+            f"🚫 Dismissed the print review for {printer} (job {job_id}) — "
             f"no weight deducted." if before <= 0 else
-            f"🚫 Dismissed cancel-deduct review for {printer} (job {job_id}): nothing more was deducted. An "
+            f"🚫 Dismissed the print review for {printer} (job {job_id}): nothing more was deducted. An "
             f"earlier Apply had charged {before:.2f}g{f'; {stays:.2f}g of the print stay uncharged' if stays > 0.05 else ''}.",
             "INFO")
         if card:

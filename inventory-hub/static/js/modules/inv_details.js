@@ -4875,6 +4875,7 @@ const _vendorEditFill = (v) => {
     _vendorEditLastFill = _vendorEditBoxes();
     _vendorEditHeldOn = null;
     _vendorEditHeld = false;
+    _vendorEditSiteSent = false;
 };
 // (An open and a fill keep _vendorEditWaitFor: its words go when the reads are over.)
 
@@ -4948,6 +4949,9 @@ let _vendorTwinSeq = 0;
 // 66.9 review round 4, R4P5 / R4P6): what a later record, or the news that FCC couldn't
 // read one, is judged against. Null before a fill and in create mode.
 let _vendorEditLastFill = null;
+// Whether a Save since the last fill sent a website. Its answer may have been lost (it may
+// have landed), so a box emptied after it still clears, though the fill showed it empty.
+let _vendorEditSiteSent = false;
 // The record a hold was given (its boxes, as _vendorBoxesFor reads them), so the
 // vendor:updated a merge sends after its vendor:merged leaves that hold's own words: it is
 // the same news (review round 4: "was merged with #35 while this window had unsaved
@@ -5266,7 +5270,13 @@ window.vendorEditSave = () => {
     // backend clears it (a JSON null on Spoolman 0.26+, which drops the key; a
     // JSON empty string on an older one; a left-out key is kept since 0.26).
     // On CREATE there's nothing to clear, so a blank stays an empty string.
-    data.extra = { website: website ? `"${website}"` : (isCreate ? '' : window.FCC_DELETE_EXTRA) };
+    // The clear goes only when the person emptied the box: the last fill showed a website,
+    // or a Save since carried one. An untouched blank box sends no website at all.
+    const siteFilled = _vendorEditLastFill !== null && _vendorEditLastFill.split('\u0001')[1].trim() !== '';
+    if (website) data.extra = { website: `"${website}"` };
+    else if (isCreate) data.extra = { website: '' };
+    else if (siteFilled || _vendorEditSiteSent) data.extra = { website: window.FCC_DELETE_EXTRA };
+    if (website && !isCreate) _vendorEditSiteSent = true;
 
     const url = isCreate ? '/api/vendors' : `/api/vendors/${encodeURIComponent(vid)}`;
     const method = isCreate ? 'POST' : 'PATCH';

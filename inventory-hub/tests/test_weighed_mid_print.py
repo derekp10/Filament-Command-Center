@@ -863,7 +863,7 @@ def test_a_waiting_card_that_is_discarded_still_asks_about_the_rest(printing, mo
     assert p.card is None and p.used(229) == 10.0 and p.rest["unresolved_usage"] == {"4": 25.08}
     assert (p.ledger["grams"], p.ledger["dismissed"], p.ledger["shortfall"]) == (102.22, True, 25.08)
     first, second = [_shown(m) for _c, m, _h in p.log]
-    assert first == (f"🚫 Dismissed cancel-deduct review for {INDX} (job {JOB}): nothing more was deducted. An earlier "
+    assert first == (f"🚫 Dismissed the print review for {INDX} (job {JOB}): nothing more was deducted. An earlier "
                      "Apply had charged 102.22g; 54.20g of the print stay uncharged.")
     assert second == (f"⚠️ {INDX}: 25.08g of '{FILE}' couldn't be charged to the spool(s) picked (#42 Acme PETG "
                       "(White)'s record hit 0 g on RCOI-5) — pick another in 🛑 Review, or Discard.")
@@ -875,7 +875,7 @@ def test_a_card_nobody_applied_is_discarded_as_before(printing):
         "printer_name": INDX, "job_id": str(JOB)}).get_json()
     assert out == {"status": "dismissed"} and printing.rest is None
     assert [m for _c, m, _h in printing.log][-1] == (
-        f"🚫 Dismissed cancel-deduct review for {INDX} (job {JOB}) — no weight deducted.")
+        f"🚫 Dismissed the print review for {INDX} (job {JOB}) — no weight deducted.")
 
 
 @pytest.mark.parametrize("end", ["FINISHED", "STOPPED"])

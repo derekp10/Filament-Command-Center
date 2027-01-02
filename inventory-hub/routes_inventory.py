@@ -23,7 +23,9 @@ Preserved quirks (do not 'fix' in a move — see the carve plan):
 Python 3.9 runtime (the container image) — keep syntax 3.9-safe.
 """
 import contextlib
+import copy
 import html
+import json
 import math
 import time
 
@@ -254,31 +256,81 @@ def _esc_log(v):
     return state.esc(v)
 
 
+def _unwrapped(v):
+    """An extra as the text it holds: Spoolman's and the page's wire form is JSON (one
+    layer is read; a number or a yes/no stays as written)."""
+    if isinstance(v, str):
+        try:
+            held = json.loads(v)
+        except ValueError:
+            return v
+        if isinstance(held, str):
+            return held
+    return v
+
+
+def _same_value(old, new):
+    """Whether two values that aren't blank say the same: 123.0 and 123, a stored 1.5 and a
+    box's "1.50", a CR LF and a LF."""
+    if isinstance(old, str) and isinstance(new, str):
+        return old.replace('\r\n', '\n') == new.replace('\r\n', '\n')
+    if isinstance(new, str):   # a number field's box
+        try:
+            new = json.loads(new)
+        except ValueError:
+            return False
+    return old == new
+
+
 def _format_vendor_edit_log(vid, before, data, uncleared=()):
     """Build a per-field before→after activity log line for a vendor edit.
     Mirrors `_format_filament_edit_log` so the Vendor Edit modal save path
     leaves the same kind of audit trail (user can see what value the field
     actually changed from/to, not just which keys were dirty). `uncleared`:
-    the extras sent as cleared that Spoolman still holds ("(not cleared)")."""
+    the extras sent as cleared that Spoolman still holds ("(not cleared)").
+
+    Only a field whose value changed is named: the window sends every box at every
+    Save. A blank is blank in any form, and a clear is said only for a key that held
+    something. An empty `before` means it couldn't be read: each field then says only
+    what it was set to, as the filament's line does."""
     parts = []
+    unread = not before
     before = before or {}
     before_extra = before.get('extra') or {}
+
+    def _shown(v, blank):
+        return '(empty)' if blank else _esc_log(v)
+
     for key, value in (data or {}).items():
         if key == 'extra':
             for ek, ev in (value or {}).items():
-                old = before_extra.get(ek, '')
+                old = before_extra.get(ek)
+                was_blank = spoolman_api._extra_is_blank(old)
                 if spoolman_api._is_delete_sentinel(ev):
                     # 23.4 — blank-to-clear, not a literal sentinel write.
-                    parts.append(f"extra.{ek}: {_esc_log(old) or '(empty)'} → "
-                                 f"{'(not cleared)' if ek in uncleared else '(cleared)'}")
-                elif str(old) != str(ev):
-                    parts.append(f"extra.{ek}: {_esc_log(old) or '(empty)'} → {_esc_log(ev) or '(empty)'}")
+                    cleared = '(not cleared)' if ek in uncleared else '(cleared)'
+                    if unread:
+                        parts.append(f"extra.{ek} → {cleared}")
+                    elif not was_blank:
+                        parts.append(f"extra.{ek}: {_shown(old, was_blank)} → {cleared}")
+                    continue
+                now_blank = spoolman_api._extra_is_blank(ev)
+                if unread:
+                    parts.append(f"extra.{ek} → {_shown(ev, now_blank)}")
+                elif not (was_blank and now_blank) and (
+                        was_blank or now_blank or not _same_value(_unwrapped(old), _unwrapped(ev))):
+                    parts.append(f"extra.{ek}: {_shown(old, was_blank)} → {_shown(ev, now_blank)}")
             continue
-        old = before.get(key, '')
-        if str(old) != str(value):
-            parts.append(f"{key}: {_esc_log(old) or '(empty)'} → {_esc_log(value) or '(empty)'}")
+        old = before.get(key)
+        was_blank, now_blank = old is None or old == '', value is None or value == ''
+        if unread:
+            parts.append(f"{key} → {_shown(value, now_blank)}")
+        elif not (was_blank and now_blank) and (was_blank or now_blank or not _same_value(old, value)):
+            parts.append(f"{key}: {_shown(old, was_blank)} → {_shown(value, now_blank)}")
     if not parts:
-        return f"✏️ Vendor #{vid} edited (no fields)"
+        return f"✏️ Vendor #{vid} saved" + (" (before not read)" if unread else ", nothing changed")
+    if unread:
+        return f"✏️ Vendor #{vid} edited (before not read) — " + " · ".join(parts)
     return f"✏️ Vendor #{vid} edited — " + " · ".join(parts)
 
 
@@ -1573,6 +1625,98 @@ def _edit_wrote_place(original, written, new_location):
     return {"location_now": now, "location_where": now or 'Unassigned'}
 
 
+# What an Edit Spool Save's line doesn't name: each has a line of its own (the weights:
+# _log_manual_weight_change; Archived: update_spool's; the Location: the move's).
+_SPOOL_LOGGED_ELSEWHERE = ('used_weight', 'initial_weight', 'archived', 'location')
+_SPOOL_FIELD_WORDS = {'spool_weight': 'Empty spool weight', 'price': 'Price', 'comment': 'Comment',
+                      'lot_nr': 'Lot number', 'first_used': 'First used', 'last_used': 'Last used'}
+
+
+def _spool_value_words(key, v, extra, exact=False):
+    """A spool field's value as its edit line shows it: on one line, cut to 60 characters
+    (not escaped: the line is, at the log call). `exact`: a number unrounded."""
+    if extra:
+        v = _unwrapped(v)
+        if (spoolman_api._FCC_EXTRA_FIELD_TYPES['spool'].get(key) == 'boolean'
+                and str(v).lower() in ('true', 'false')):
+            v = str(v).lower() == 'true'
+    if isinstance(v, bool):
+        return 'Yes' if v else 'No'
+    if isinstance(v, (int, float)):
+        text = str(v).removesuffix('.0') if exact else f"{v:.2f}".rstrip('0').rstrip('.')
+        return f"{text} g" if key == 'spool_weight' and not extra else text
+    s = " ".join(str(v).split()) or "(blank)"   # only spaces
+    return s if len(s) <= 60 else s[:57] + "…"
+
+
+def _spool_edit_changes(before, asked, uncleared=()):
+    """"Label: old → new" for each field an Edit Spool Save changed. `before`: the spool
+    as read before the write; `asked`: the changes the Save sent. A field Spoolman leaves
+    out of a record is blank, and so is an unticked box it never held: no change."""
+    before_extra = before.get('extra') if isinstance(before.get('extra'), dict) else {}
+    rows = [(k, v, False) for k, v in asked.items()
+            if k != 'extra' and k not in _SPOOL_LOGGED_ELSEWHERE]
+    rows += [(k, v, True) for k, v in (asked.get('extra') or {}).items()
+             if k not in spoolman_api.SYSTEM_MANAGED_EXTRAS]
+    parts = []
+    for key, new, extra in rows:
+        old = before_extra.get(key) if extra else before.get(key)
+        blank = spoolman_api._extra_is_blank if extra else (lambda v: v is None or v == '')
+        was_blank = blank(old)
+        clear = spoolman_api._is_delete_sentinel(new) if extra else new is None
+        if extra:
+            label = spoolman_api._FCC_EXTRA_FIELD_LABELS['spool'].get(key) or key.replace('_', ' ').capitalize()
+        else:
+            label = _SPOOL_FIELD_WORDS.get(key) or key.replace('_', ' ').capitalize()
+        old_words = '(empty)' if was_blank else _spool_value_words(key, old, extra)
+        if clear or blank(new):
+            if was_blank:
+                continue
+            new_words = '(not cleared)' if extra and key in uncleared else '(cleared)'
+        else:
+            new_words = _spool_value_words(key, new, extra)
+            if was_blank:
+                if extra and new_words == 'No' and (
+                        isinstance(new, bool) or spoolman_api._FCC_EXTRA_FIELD_TYPES['spool'].get(key) == 'boolean'):
+                    continue
+            elif _same_value(_unwrapped(old) if extra else old, _unwrapped(new) if extra else new):
+                continue
+        if old_words == new_words and not was_blank:
+            # Alike only as shown (rounded, cut, a line break): in full, else just that it changed.
+            old_words, new_words = (_spool_value_words(key, v, extra, exact=True) for v in (old, new))
+        parts.append(f"{label}: changed" if old_words == new_words else f"{label}: {old_words} → {new_words}")
+    return parts
+
+
+def _log_spool_edit(spool_id, before, after, asked):
+    """One Activity Log line naming the spool and what the Save changed, none when only
+    what has a line of its own did. Never fails the Save: its write has landed (27.8)."""
+    try:
+        uncleared = (after.get('fcc_uncleared_extras') or ()) if isinstance(after, dict) else ()
+        parts = _spool_edit_changes(before, asked, uncleared)
+        if not parts:
+            return
+        # Named from `before`: a write's answer keeps its extras as JSON text.
+        ref = spoolman_api.spool_ref(before)
+        state.add_log_entry(
+            f"✏️ {state.esc(ref.get('display') or f'#{spool_id}')} edited — {state.esc(' · '.join(parts))}",
+            "INFO", ref.get('color') or None)
+    except Exception as e:
+        state.logger.warning(f"Edit Spool log line for #{spool_id} skipped: {e}")
+
+
+def _log_spool_unsure(spool_id, before, why):
+    """An Edit Spool write whose answer was lost: said once, since the next Save finds no
+    change to name. `why`: in words (refusal_words), never the raw error."""
+    try:
+        ref = spoolman_api.spool_ref(before)
+        state.add_log_entry(
+            f"⚠️ {state.esc(ref.get('display') or f'#{spool_id}')}: FCC couldn't tell whether its changes "
+            f"saved: {state.esc(why)}", "WARNING", ref.get('color') or None)
+    except Exception as e:
+        state.logger.warning(f"Edit Spool warning line for #{spool_id} skipped: {e}")
+
+
 def _is_spool_record(rec, spool_id):
     """True when `rec` is Spool `spool_id`'s own record (Group 53 review, r3-3): a
     dict whose id is the spool's, the id sent as a number or as text. get_spool
@@ -1774,7 +1918,7 @@ def api_edit_spool_wizard():
                     # this write names where the spool is now.
                     dirty_spool_data['location'] = original_spool.get('location') or ''
                 spool_data = dirty_spool_data
-                state.logger.info(f"DIRTY SPOOL DATA: {dirty_spool_data}")
+                state.logger.info(f"DIRTY SPOOL DATA (Spool #{spool_id}): {dirty_spool_data}")
                 moved = _addition_base_moved(spool_id, original_spool, additive, dirty_spool_data)
                 if moved:
                     return jsonify({"success": False, "details_changed": True, "msg": moved, "error": moved})
@@ -1803,6 +1947,7 @@ def api_edit_spool_wizard():
                 # Group 64.2 (1): a weight write waits for a print's charge of it.
                 stamp_at = time.time()
                 stamped = False
+                asked = copy.deepcopy(spool_data)   # update_spool changes what it is handed
                 with _weight_lock(spool_id, spool_data):
                     spool_res = spoolman_api.update_spool(spool_id, spool_data)
                     if spool_res and _edit_save_weighed(spool_data, data, additive, reading):
@@ -1885,6 +2030,7 @@ def api_edit_spool_wizard():
                                 else "Spoolman's answer couldn't be read.").rstrip()
                         if not said.endswith(('.', '!', '?')):
                             said += '.'
+                        _log_spool_unsure(spool_id, original_spool, said)
                         failed["msg"] = (f"FCC couldn't tell whether Spool #{spool_id}'s changes saved: {said} "
                                          f"Save again to send them again.")
                     if new_location is not None:
@@ -1919,6 +2065,7 @@ def api_edit_spool_wizard():
                 # the pre snapshot — None when get_spool blipped, handled by helper).
                 if any(k in spool_data for k in ("used_weight", "initial_weight")):
                     _log_manual_weight_change(spool_id, original_spool, spool_res)
+                _log_spool_edit(spool_id, original_spool, spool_res, asked)
                 if not stamped and _edit_save_weighed(spool_data, data, additive, reading):
                     # Group 64, Decision 1: when FCC weighed it, for a print charged later
                     # (here a write whose lost answer a read-back showed had landed; one

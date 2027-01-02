@@ -123,7 +123,7 @@ def test_picking_a_spool_for_the_emptied_head_charges_it(logs):
     assert body["status"] == "confirmed", body
     assert sm.used(96) == pytest.approx(910.0) and sm.used(97) == pytest.approx(105.0)
     assert body.get("shortfall_g") == pytest.approx(0.0), body
-    line = next(m for m, _ in logs if "from #97 Test PLA" in m and "cancel-deduct" in m)
+    line = next(m for m, _ in logs if "from #97 Test PLA" in m and "(confirmed in 🛑 Review)" in m)
     assert line.startswith(f"✔️ {INDX} RCOI-3: "), line
 
 

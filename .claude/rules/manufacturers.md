@@ -62,6 +62,8 @@ Uses `update_vendor_or_raise` (since Group 67.3 a write whose answer was lost an
 
 Its boxes take a label as a scan, and its weight is a weight box (Group 73).
 
+A blank website box sends the clear only when the person emptied it (the last fill showed a website, or a Save since sent one, which may have landed), else no website at all; the edit line names only values that changed, a clear only of a key that held one; with the record unread it names every box sent, "(before not read)" (`tests/test_activity_log_words_vendor.py`).
+
 ## Writes: a new manufacturer
 
 | `routes_inventory.py` | `POST /api/vendors` (`api_create_vendor`; Group 66.1) |

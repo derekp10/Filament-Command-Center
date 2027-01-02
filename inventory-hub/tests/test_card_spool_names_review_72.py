@@ -125,7 +125,7 @@ def test_an_apply_of_a_record_that_ran_short(ran_out):
     _finish(p)
     p.log.clear()
     assert confirm(JOB, rev=0, updates={r["sid"]: r["grams"] for r in p.card["spools"]})["status"] == "confirmed"
-    ((said, color),) = [(m, c) for _cat, m, c in p.log if "cancel-deduct 20.00g from" in m]
+    ((said, color),) = [(m, c) for _cat, m, c in p.log if "charged 20.00g from" in m]
     assert color == "ff0000" and "<" not in said and "&lt;B&gt;" in said, said
     assert "(#42 Acme PETG (Snow <B>\"White\"</B> & Co)'s record hit 0 g on RCOI-5)" in line(p, "to the spool(s) picked")
 

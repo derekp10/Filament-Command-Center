@@ -770,7 +770,7 @@ def test_a_spool_that_changed_since_a_write_that_failed_is_said_alike(printing, 
                           "already charged them")
     line, waits = [_shown(m) for _c, m, _h in p.log]
     assert "earlier attempt" not in line and words.split(" on RCOI-7 ")[1] in line and "Nothing was charged to it" in line
-    assert "still need a cancel-deduct review" in waits
+    assert "still need a review on" in waits
 
 
 def test_a_weight_that_changed_since_the_first_try_is_asked_about_once(printing, monkeypatch):
